@@ -87,6 +87,7 @@ pub fn body(config: &Config, info: &ReleaseInfo, repository: &str, current: &str
     for target in &config.targets {
         let state = info.state(&target.id);
         let mut text_values = values.clone();
+        text_values.insert("labs".into(), String::new());
         text_values.extend(state.values.clone());
         text_values.insert("target".into(), target.id.clone());
         text_values.insert("label".into(), target.label.clone());
@@ -112,6 +113,13 @@ pub fn body(config: &Config, info: &ReleaseInfo, repository: &str, current: &str
         if !template.is_empty() {
             lines.push(render(&template, &text_values, &format!("target {} text", target.id))?);
         }
+    }
+
+    if let Some(changes) = changes_for(config, &info.plugin_version) {
+        lines.push(String::new());
+        lines.push(format!("### What's new in v{}", info.plugin_version));
+        lines.push(String::new());
+        lines.push(changes);
     }
 
     for note in &config.notes {
@@ -211,4 +219,51 @@ pub fn legacy(
     block.push(format!("> Every Minecraft version has its own release on the [releases page]({page})."));
     block.push(LEGACY_END.into());
     Ok((new_title, format!("{}\n\n{rest}", block.join("\n"))))
+}
+
+/// The plugin version's section of `[release] changelog`, if the file has one.
+pub fn changes_for(config: &Config, version: &str) -> Option<String> {
+    if config.changelog.is_empty() {
+        return None;
+    }
+    let text = std::fs::read_to_string(config.root.join(&config.changelog)).ok()?;
+    changelog_section(&text, version)
+}
+
+/// The section of a changelog for one version: under a heading like `## 1.2.0`, `## [1.2.0] - 2026-12-01`
+/// or `## v1.2.0`, up to the next heading of the same or a higher level.
+pub fn changelog_section(text: &str, version: &str) -> Option<String> {
+    let level = |line: &str| -> usize {
+        let hashes = line.chars().take_while(|c| *c == '#').count();
+        if hashes > 0 && line[hashes..].starts_with(' ') { hashes } else { 0 }
+    };
+    let names = |line: &str| -> bool {
+        let rest = line.trim_start_matches('#').trim().trim_start_matches('[');
+        let rest = rest.strip_prefix('v').or_else(|| rest.strip_prefix('V')).unwrap_or(rest);
+        rest.strip_prefix(version).is_some_and(|after| !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+'))
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.iter().position(|l| level(l) > 0 && names(l))?;
+    let own = level(lines[start]);
+    let end = lines[start + 1..].iter().position(|l| (1..=own).contains(&level(l))).map(|i| start + 1 + i).unwrap_or(lines.len());
+    let body = lines[start + 1..end].join("\n");
+    let body = body.trim();
+    (!body.is_empty()).then(|| body.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changelog_section;
+
+    const LOG: &str = "# Changelog\n\n## [Unreleased]\n- soon\n\n## [1.2.0] - 2026-12-01\n### Added\n- Labs\n- More\n\n## [1.1.0]\n- old\n## 1.10.0\n- not this\n";
+
+    #[test]
+    fn finds_the_version_section() {
+        assert_eq!(changelog_section(LOG, "1.2.0").unwrap(), "### Added\n- Labs\n- More");
+        assert_eq!(changelog_section(LOG, "1.1.0").unwrap(), "- old");
+        assert_eq!(changelog_section(LOG, "1.10.0").unwrap(), "- not this");
+        assert_eq!(changelog_section(LOG, "1.1"), None);
+        assert_eq!(changelog_section("## v2.0.0\n\n- big\n", "2.0.0").unwrap(), "- big");
+        assert_eq!(changelog_section("## 2.0.0\n## 1.0.0\n- x\n", "2.0.0"), None);
+    }
 }

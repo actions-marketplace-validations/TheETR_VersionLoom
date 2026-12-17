@@ -152,6 +152,8 @@ jobs:
           plan: versionloom-artifacts/versionloom-plan/versionloom-plan.json
           results: versionloom-artifacts
           dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          # With [announce.discord] in versionloom.toml: one message about the new releases.
+          discord-webhook: ${{ secrets.DISCORD_WEBHOOK_URL }}
 
       # With [upload] in versionloom.toml: sends new jars on to Modrinth, CurseForge and Hangar.
       # Without it, or without the secrets, this step does nothing.

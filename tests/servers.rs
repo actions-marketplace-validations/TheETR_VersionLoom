@@ -243,7 +243,7 @@ fn workdir(name: &str) -> PathBuf {
 }
 
 fn quick() -> Smoke {
-    Smoke { targets: vec![], when: String::new(), timeout: 30, parallel: 1, memory: "1G".into(), block: true }
+    Smoke { targets: vec![], when: String::new(), timeout: 30, parallel: 1, memory: "1G".into(), block: true, commands: vec![], expect: vec![] }
 }
 
 fn prepared(dir: &Path) -> Prepared {

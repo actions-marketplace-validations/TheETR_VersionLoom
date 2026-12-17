@@ -35,7 +35,9 @@ Raise `mod_version` in `gradle.properties` and push to release the new version f
 ./gradlew build
 ```
 
-The jars land in `paper/build/libs/`, `fabric/build/libs/` and `fabric-legacy/build/libs/`. To build the
+The jars land in `paper/build/libs/`, `fabric/build/libs/` and `fabric-legacy/build/libs/`. A build on your
+own machine compiles every `//#if` block as it is in the file; `versionloom preprocess --minecraft 1.20.4 --out build/pre`
+shows the sources as VersionLoom builds them for that version. To build the
 mod for another Minecraft version, pass the values the way VersionLoom does:
 
 ```sh

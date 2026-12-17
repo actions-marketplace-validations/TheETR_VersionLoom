@@ -183,6 +183,12 @@ pub fn stop_command(platform: &str) -> &'static str {
 
 // ----------------------------------------------------------------------------- reading the log
 
+/// The first expected text the log never showed, as a problem.
+pub fn missing_text(log: &str, expect: &[String]) -> Option<String> {
+    let log = plain(log);
+    expect.iter().find(|e| !log.contains(e.as_str())).map(|e| format!("the log never showed \"{e}\""))
+}
+
 /// The server finished starting: Paper, Fabric and vanilla all print `Done (1.234s)!`.
 pub fn started(line: &str) -> bool {
     regex::Regex::new(r"Done \(\d+[.,]\d+s\)!").unwrap().is_match(line)
@@ -686,6 +692,10 @@ pub fn start(
             Ok(line) => {
                 if stop_sent.is_none() && started(&line) {
                     if let Some(input) = stdin.as_mut() {
+                        // The server runs console commands in order, so their output comes before it stops.
+                        for command in &smoke.commands {
+                            let _ = input.write_all(format!("{command}\n").as_bytes());
+                        }
                         let _ = input.write_all(format!("{}\n", stop_command(platform)).as_bytes());
                         let _ = input.flush();
                     }
@@ -720,6 +730,9 @@ pub fn start(
         }
     }
     let mut problem = loaded(platform, &log, name);
+    if problem.is_none() {
+        problem = missing_text(&log, &smoke.expect);
+    }
     if timed_out {
         problem = Some(match stop_sent {
             None => format!("the server did not finish starting within {} s", smoke.timeout),
@@ -738,6 +751,7 @@ pub fn start(
 pub fn run(config: &Config, batch: &Batch, results: &[BuildResult], out: &Path, say: &(dyn Fn(&str) + Sync)) -> Result<Vec<Outcome>> {
     let Some(smoke) = &config.smoke else { return Ok(vec![]) };
     let target = config.target(&batch.target);
+    let smoke = &smoke.for_target(target);
     let jar_for = |mc: &str| -> Option<PathBuf> {
         results
             .iter()

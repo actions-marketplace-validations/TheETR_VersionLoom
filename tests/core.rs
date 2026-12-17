@@ -571,3 +571,31 @@ fn upload_mistakes_are_reported() {
         }
     }
 }
+
+#[test]
+fn smoke_commands_and_expected_text() {
+    let c = config_with("[smoke]\neula = true\ncommands = [\"/version\", \"plugins\"]\nexpect = [\"is enabled\"]\n[target.smoke]\nexpect = [\"Example ready\"]\n").unwrap();
+    let smoke = c.smoke.clone().unwrap();
+    assert_eq!(smoke.commands, s(&["version", "plugins"]));
+    let paper = smoke.for_target(c.target("paper"));
+    assert_eq!((paper.commands.clone(), paper.expect.clone()), (s(&["version", "plugins"]), s(&["is enabled"])));
+    // [target.smoke] in the last [[target]] (fabric) replaces the expected text only.
+    let fabric = smoke.for_target(c.target("fabric"));
+    assert_eq!((fabric.commands.clone(), fabric.expect.clone()), (s(&["version", "plugins"]), s(&["Example ready"])));
+    assert!(config_with("[smoke]\neula = true\ncommands = [\" \"]\n").is_err());
+    let log = "[12:00:01 INFO]: [Example] Example ready\n";
+    assert_eq!(versionloom::smoke::missing_text(log, &s(&["Example ready"])), None);
+    assert_eq!(versionloom::smoke::missing_text(log, &s(&["status: ok"])).unwrap(), "the log never showed \"status: ok\"");
+}
+
+#[test]
+fn preprocess_paths_stay_inside() {
+    assert!(config_with("[target.smoke]\n").is_ok());
+    let bad = CONFIG.replacen("id = \"fabric\"", "id = \"fabric\"\npreprocess = [\"../elsewhere\"]", 1);
+    let e = match parse_str_err(&bad) { Some(m) => m, None => panic!("accepted") };
+    assert!(e.contains("inside the project"), "{e}");
+}
+
+fn parse_str_err(text: &str) -> Option<String> {
+    versionloom::config::parse_str(text, std::path::Path::new(".")).err().map(|e| e.to_string())
+}

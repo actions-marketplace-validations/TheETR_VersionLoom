@@ -59,6 +59,10 @@ inputs:
     description: 'upload (and check): Hangar API key, from a secret'
     required: false
     default: ''
+  discord-webhook:
+    description: 'publish: Discord webhook address for [announce.discord], from a secret'
+    required: false
+    default: ''
 
 outputs:
   has_work:
@@ -149,6 +153,7 @@ runs:
         MODRINTH_TOKEN: ${{ inputs.modrinth-token }}
         CURSEFORGE_TOKEN: ${{ inputs.curseforge-token }}
         HANGAR_TOKEN: ${{ inputs.hangar-token }}
+        DISCORD_WEBHOOK_URL: ${{ inputs.discord-webhook }}
         VL: ${{ steps.key.outputs.dir }}/versionloom
         VL_COMMAND: ${{ inputs.command }}
         VL_CONFIG: ${{ inputs.config }}

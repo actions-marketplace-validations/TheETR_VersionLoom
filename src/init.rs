@@ -44,6 +44,8 @@ pub struct Project {
     pub version: Option<(String, String)>,
     /// gradle.properties, as read
     pub properties: BTreeMap<String, String>,
+    /// A changelog file at the root, for [release] changelog
+    pub changelog: Option<String>,
     /// Hints for the person, printed after the files are written
     pub hints: Vec<String>,
 }
@@ -257,7 +259,8 @@ pub fn detect(root: &Path) -> Result<Project> {
     if version.is_none() {
         hints.push("The plugin version was not found in gradle.properties, the build script or pom.xml. Set [version] by hand.".into());
     }
-    Ok(Project { name: clean_name(&name), tool, found, version, properties: props, hints })
+    let changelog = ["CHANGELOG.md", "changelog.md", "CHANGES.md"].iter().find(|f| root.join(f).is_file()).map(|f| f.to_string());
+    Ok(Project { name: clean_name(&name), tool, found, version, properties: props, changelog, hints })
 }
 
 // ----------------------------------------------------------------------------- writing the config
@@ -369,6 +372,9 @@ pub fn config_text(project: &Project) -> String {
         }
         None => s.push_str("value = \"1.0.0\"                          # TODO: or file = \"...\" and pattern = \"...\"\n"),
     }
+    if let Some(file) = &project.changelog {
+        s.push_str(&format!("\n[release]\nchangelog = {}               # its section for each plugin version goes into the release notes\n", quote(file)));
+    }
     let mut ids: Vec<String> = Vec::new();
     let targets: Vec<&Found> = project.found.iter().collect();
     if targets.is_empty() {
@@ -453,7 +459,7 @@ pub fn config_text(project: &Project) -> String {
 /// The thin workflow that calls VersionLoom's reusable workflow.
 pub fn caller_workflow(uses: &str, config_file: &str) -> String {
     let with = if config_file == crate::config::DEFAULT_FILE { String::new() } else { format!("    with:\n      config: {config_file}\n") };
-    CALLER.replace("TheETR/VersionLoom/.github/workflows/versionloom.yml@v1", uses).replace("WITH\n", &with)
+    CALLER.replace("TheETR/VersionLoom/.github/workflows/versionloom.yml@v2", uses).replace("WITH\n", &with)
 }
 
 pub const CALLER: &str = r#"name: Release
@@ -487,7 +493,7 @@ concurrency:
 
 jobs:
   release:
-    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v1
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
     secrets: inherit
 WITH
 "#;

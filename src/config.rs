@@ -131,6 +131,28 @@ pub struct Target {
     pub missing: String,
     pub failed: String,
     pub variants: Vec<Variant>,
+    /// Labs: the built jar is carried back to older Minecraft versions ([target.labs])
+    pub labs: Option<Labs>,
+    /// Files and folders whose //#if MC >= ... lines are applied before each build
+    pub preprocess: Vec<String>,
+    /// [target.smoke]: commands and expected log text for this target, instead of [smoke]'s
+    pub smoke_commands: Option<Vec<String>>,
+    pub smoke_expect: Option<Vec<String>>,
+}
+
+/// [target.labs]: check the jar against older server APIs and rewrite what they lack.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Labs {
+    /// Minecraft versions whose API the jar is checked against (default: the target's minimum and maximum)
+    pub check: Vec<String>,
+    /// "paper" or "spigot"
+    pub api: String,
+    /// Folder with the project's own shims (Java sources), relative to the config
+    pub shims: String,
+    /// The Java the old servers run
+    pub java: u32,
+    /// Fail the build when something is not resolved
+    pub strict: bool,
 }
 
 impl Target {
@@ -166,11 +188,14 @@ impl Target {
 
     /// What setup-java installs, one per line. The last one becomes JAVA_HOME and runs the build.
     pub fn java_versions(&self, jdk: u32) -> String {
-        if self.run_jdk != 0 && self.run_jdk != jdk {
-            format!("{jdk}\n{}", self.run_jdk)
-        } else {
-            jdk.to_string()
+        let mut text = if self.run_jdk != 0 && self.run_jdk != jdk { format!("{jdk}\n{}", self.run_jdk) } else { jdk.to_string() };
+        // Labs reads the old Java's runtime library to check calls into Java itself.
+        if let Some(labs) = &self.labs {
+            if !text.lines().any(|l| l == labs.java.to_string()) {
+                text = format!("{}\n{text}", labs.java);
+            }
         }
+        text
     }
 
     pub fn excluded(&self, filename: &str) -> bool {
@@ -261,6 +286,10 @@ pub struct Smoke {
     pub memory: String,
     /// A jar that fails the test is not released
     pub block: bool,
+    /// Console commands sent once the server has started, before it is stopped
+    pub commands: Vec<String>,
+    /// Text the log must show (after the commands ran); a missing one fails the test
+    pub expect: Vec<String>,
 }
 
 /// Platforms a test server can be started for.
@@ -274,6 +303,18 @@ impl Smoke {
 
     pub fn covers(&self, minecraft: &str) -> bool {
         self.when.is_empty() || versions::matches(minecraft, &self.when)
+    }
+
+    /// These settings with the target's own [target.smoke] commands and expected text.
+    pub fn for_target(&self, target: &Target) -> Smoke {
+        let mut smoke = self.clone();
+        if let Some(c) = &target.smoke_commands {
+            smoke.commands = c.clone();
+        }
+        if let Some(e) = &target.smoke_expect {
+            smoke.expect = e.clone();
+        }
+        smoke
     }
 }
 
@@ -297,6 +338,8 @@ pub struct Config {
     pub minecraft_exclude: Vec<String>,
     pub title: String,
     pub latest_label: String,
+    /// A changelog file whose section for the plugin version goes into the release notes
+    pub changelog: String,
     pub tag: String,
     pub version_number: String,
     pub asset: String,
@@ -311,6 +354,8 @@ pub struct Config {
     pub upload: Upload,
     pub table: Option<ReadmeTable>,
     pub smoke: Option<Smoke>,
+    /// [announce.discord]: a message to a Discord channel when new releases come out
+    pub discord: Option<Discord>,
     pub root: PathBuf,
 }
 
@@ -475,11 +520,11 @@ fn name_ok(name: &str, first: fn(char) -> bool, rest: fn(char) -> bool) -> bool 
     chars.next().is_some_and(first) && chars.all(rest)
 }
 
-const KNOWN_TOP: [&str; 11] = ["name", "version", "minecraft", "release", "note", "legacy", "ci", "upload", "table", "smoke", "target"];
-const KNOWN_TARGET: [&str; 23] = [
+const KNOWN_TOP: [&str; 12] = ["name", "version", "minecraft", "release", "note", "legacy", "ci", "upload", "table", "smoke", "target", "announce"];
+const KNOWN_TARGET: [&str; 26] = [
     "id", "platform", "build", "command", "artifact", "label", "install_to", "loaders", "minimum", "maximum", "jdk",
     "jdk_min", "run_jdk", "exclude", "fingerprint_ignore", "patch", "fabric_api", "neoforge_beta", "wait_days", "requirements",
-    "missing", "failed", "variant",
+    "missing", "failed", "variant", "labs", "preprocess", "smoke",
 ];
 
 const STORES: [&str; 3] = ["modrinth", "curseforge", "hangar"];
@@ -552,10 +597,45 @@ fn parse_table(table: Option<&Table>) -> Result<Option<ReadmeTable>> {
     Ok(Some(ReadmeTable { file, credit: r.bool("credit", true)? }))
 }
 
+/// [announce.discord]: post to a Discord channel through a webhook when new releases come out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Discord {
+    /// The first line of the message; {{name}}, {{version}} and {{count}} are filled in
+    pub text: String,
+    /// Let role and user mentions in text notify people
+    pub ping: bool,
+    /// The name the message is posted under (default: the webhook's own)
+    pub username: String,
+}
+
+fn parse_discord(table: Option<&Table>) -> Result<Option<Discord>> {
+    let Some(table) = table else { return Ok(None) };
+    let r = Reader::new(table, "announce.");
+    r.unknown(&["discord"])?;
+    let Some(raw) = r.table("discord")? else { return Ok(None) };
+    let d = Reader::new(raw, "announce.discord.");
+    d.unknown(&["text", "ping", "username"])?;
+    let text = d.str("text", "**{{name}} v{{version}}** is out.")?;
+    // Catch a typo now rather than at release time.
+    render(&text, &values(&[("name", "x"), ("version", "1"), ("count", "1")]), "announce.discord.text")?;
+    Ok(Some(Discord { text, ping: d.bool("ping", false)?, username: d.str("username", "")? }))
+}
+
+/// Console commands for the test server: one line each, no leading slash needed.
+fn commands(r: &Reader) -> Result<Vec<String>> {
+    let list = r.list("commands", &[])?;
+    for c in &list {
+        if c.trim().is_empty() || c.contains('\n') {
+            return Err(config_error!("{}commands: each command is one non-empty line", r.place));
+        }
+    }
+    Ok(list.into_iter().map(|c| c.trim().trim_start_matches('/').to_string()).collect())
+}
+
 fn parse_smoke(table: Option<&Table>) -> Result<Option<Smoke>> {
     let Some(table) = table else { return Ok(None) };
     let r = Reader::new(table, "smoke.");
-    r.unknown(&["eula", "targets", "when", "timeout", "parallel", "memory", "block"])?;
+    r.unknown(&["eula", "targets", "when", "timeout", "parallel", "memory", "block", "commands", "expect"])?;
     if !r.bool("eula", false)? {
         return Err(config_error!(
             "smoke.eula must be true: a Minecraft server only starts once you accept the Minecraft EULA (https://aka.ms/MinecraftEULA), and setting it is how you do that for the test servers"
@@ -575,7 +655,7 @@ fn parse_smoke(table: Option<&Table>) -> Result<Option<Smoke>> {
     if !regex::Regex::new(r"^[1-9][0-9]*[MG]$").unwrap().is_match(&memory) {
         return Err(config_error!("smoke.memory must look like 2G or 1536M"));
     }
-    Ok(Some(Smoke { targets: r.list("targets", &[])?, when, timeout: timeout as u64, parallel: parallel as usize, memory, block: r.bool("block", true)? }))
+    Ok(Some(Smoke { targets: r.list("targets", &[])?, when, timeout: timeout as u64, parallel: parallel as usize, memory, block: r.bool("block", true)?, commands: commands(&r)?, expect: r.list("expect", &[])? }))
 }
 
 pub fn parse(data: &Table, root: &Path) -> Result<Config> {
@@ -612,6 +692,7 @@ pub fn parse(data: &Table, root: &Path) -> Result<Config> {
         minecraft_exclude: minecraft.list("exclude", &[])?,
         title: release.str("title", "{{name}} v{{version}}, MC {{span}}{{latest}}")?,
         latest_label: release.str("latest_label", " (latest)")?,
+        changelog: release.str("changelog", "")?,
         tag: release.str("tag", "v{{version}}-mc{{first}}")?,
         version_number: release.str("version_number", "{{version}}+mc{{first}}")?,
         asset: release.str("asset", "{{name}}-{{version}}-{{target}}-mc{{range}}.jar")?,
@@ -624,6 +705,7 @@ pub fn parse(data: &Table, root: &Path) -> Result<Config> {
         upload: parse_upload(top.table("upload")?)?,
         table: parse_table(top.table("table")?)?,
         smoke: parse_smoke(top.table("smoke")?)?,
+        discord: parse_discord(top.table("announce")?)?,
         root: root.to_path_buf(),
     };
     if config.version_value.is_empty() && (config.version_file.is_empty() || config.version_pattern.is_empty()) {
@@ -728,10 +810,53 @@ pub fn parse(data: &Table, root: &Path) -> Result<Config> {
             missing: r.str("missing", "")?,
             failed: r.str("failed", "")?,
             variants,
+            labs: None,
+            preprocess: r.list("preprocess", &[])?,
+            smoke_commands: None,
+            smoke_expect: None,
             id,
             platform,
             build,
         };
+        if let Some(raw) = r.table("smoke")? {
+            let sr = Reader::new(raw, &format!("{where_}smoke."));
+            sr.unknown(&["commands", "expect"])?;
+            if raw.contains_key("commands") {
+                target.smoke_commands = Some(commands(&sr)?);
+            }
+            if raw.contains_key("expect") {
+                target.smoke_expect = Some(sr.list("expect", &[])?);
+            }
+        }
+        if let Some(raw) = r.table("labs")? {
+            let place = format!("{where_}labs.");
+            let lr = Reader::new(raw, &place);
+            lr.unknown(&["check", "api", "shims", "java", "strict"])?;
+            if target.platform != "paper" {
+                return Err(config_error!("{where_}labs works for platform = \"paper\" (Paper, Spigot and Bukkit plugins) only"));
+            }
+            let mut check = Vec::new();
+            for v in lr.list("check", &[])? {
+                check.push(release_version(v, &format!("{place}check"))?);
+            }
+            if check.is_empty() {
+                check = [target.minimum.clone(), target.maximum.clone()].into_iter().filter(|v| !v.is_empty()).collect();
+                check.dedup();
+            }
+            if check.is_empty() {
+                return Err(config_error!("{where_}labs needs check = [...] or the target's minimum and maximum"));
+            }
+            let api = lr.str("api", "paper")?;
+            if api != "paper" && api != "spigot" {
+                return Err(config_error!("{place}api must be \"paper\" or \"spigot\""));
+            }
+            target.labs = Some(Labs { check, api, shims: lr.str("shims", "")?, java: lr.uint("java", 8)?, strict: lr.bool("strict", false)? });
+        }
+        for p in &target.preprocess {
+            if p.is_empty() || Path::new(p).is_absolute() || p.split(['/', '\\']).any(|part| part == "..") {
+                return Err(config_error!("{where_}preprocess: {p:?} must be a path inside the project"));
+            }
+        }
         if target.command.is_empty() || target.artifact.is_empty() {
             return Err(config_error!("{where_}command and artifact are required"));
         }

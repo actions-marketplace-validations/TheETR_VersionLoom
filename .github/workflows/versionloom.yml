@@ -4,7 +4,7 @@
 #
 #   jobs:
 #     release:
-#       uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v1
+#       uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
 #       secrets: inherit
 #
 # Your workflow keeps its own triggers (a daily schedule, pushes, a manual run); `versionloom init`
@@ -50,13 +50,15 @@ on:
       versionloom-ref:
         description: 'Which VersionLoom: this must match the @ref you call this workflow with'
         type: string
-        default: 'v1'
+        default: 'v2'
     secrets:
       MODRINTH_TOKEN:
         required: false
       CURSEFORGE_TOKEN:
         required: false
       HANGAR_TOKEN:
+        required: false
+      DISCORD_WEBHOOK_URL:
         required: false
     outputs:
       has_work:
@@ -190,6 +192,8 @@ jobs:
           plan: versionloom-artifacts/versionloom-plan/versionloom-plan.json
           results: versionloom-artifacts
           dry-run: ${{ inputs.dry-run || github.event.inputs.dry_run == 'true' }}
+          # With [announce.discord]: one message about the new releases.
+          discord-webhook: ${{ secrets.DISCORD_WEBHOOK_URL }}
       # With [upload]: new jars go on to Modrinth, CurseForge and Hangar. A store whose secret is not set
       # is skipped with a warning.
       - uses: ./.versionloom

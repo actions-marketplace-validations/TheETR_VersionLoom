@@ -7,13 +7,13 @@ The workflow `versionloom init` writes calls VersionLoom's reusable workflow, wh
 ```yaml
 jobs:
   release:
-    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v1
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
     secrets: inherit
     # with:
     #   config: versionloom.toml
 ```
 
-A manual run's `dry_run`, `rebuild` and `legacy` inputs are read from the event, so your workflow need not pass them on. `secrets: inherit` hands it `MODRINTH_TOKEN`, `CURSEFORGE_TOKEN` and `HANGAR_TOKEN` when they are set; the job that calls it needs `contents: write`.
+A manual run's `dry_run`, `rebuild` and `legacy` inputs are read from the event, so your workflow need not pass them on. `secrets: inherit` hands it `MODRINTH_TOKEN`, `CURSEFORGE_TOKEN`, `HANGAR_TOKEN` and `DISCORD_WEBHOOK_URL` when they are set; the job that calls it needs `contents: write`.
 
 | Input | Default | Meaning |
 |:--|:--|:--|
@@ -23,7 +23,7 @@ A manual run's `dry_run`, `rebuild` and `legacy` inputs are read from the event,
 | `legacy` | | `skip`, `dry-run` or `apply`: label releases made before VersionLoom |
 | `runs-on` | `ubuntu-latest` | Runner for every job |
 | `versionloom-repository` | `TheETR/VersionLoom` | Where VersionLoom comes from; change it only to try a fork |
-| `versionloom-ref` | `v1` | Which VersionLoom; keep it the same as the `@ref` you call the workflow with |
+| `versionloom-ref` | `v2` | Which VersionLoom; keep it the same as the `@ref` you call the workflow with |
 
 | Output | Meaning |
 |:--|:--|
@@ -50,6 +50,7 @@ Every job calls the same action with a different `command`. The reusable workflo
 | `apply` | legacy | Change the releases (otherwise a dry run) |
 | `token` | all | Token for the GitHub API (default `github.token`) |
 | `modrinth-token`, `curseforge-token`, `hangar-token` | upload, check | The stores' tokens, from your secrets |
+| `discord-webhook` | publish | Discord webhook URL for `[announce.discord]`, from your secrets |
 
 | Output | From | Meaning |
 |:--|:--|:--|
@@ -74,7 +75,9 @@ The same binary runs locally. Install it as [Getting started](getting-started#_1
 | `versionloom table [--dry-run]` | Updates the compatibility table in the README. |
 | `versionloom legacy [--apply] [--before DATE]` | Labels releases from before VersionLoom. |
 | `versionloom stores [--strict]` | Checks the tokens in `MODRINTH_TOKEN`, `CURSEFORGE_TOKEN` and `HANGAR_TOKEN`: whose they are and whether they reach the projects in `[upload]`. Reads only. |
+| `versionloom labs --jar … [--check 1.8.8,1.12.2] [--api paper\|spigot] [--shims DIR] [--out …] [--strict]` | Rewrites a Paper plugin jar to run on older Minecraft versions and writes its report. See [Labs](/labs). |
 | `versionloom modrinth [--all]` | Prints Modrinth-ready metadata of the releases. |
-| `versionloom validate` | Reads `versionloom.toml` and reports problems. |
+| `versionloom validate` | Reads `versionloom.toml` and reports problems, including unreadable `//#if` blocks. |
+| `versionloom preprocess --minecraft 1.20.4 [--target ID\|--paths a,b] [--platform P] [--java N] [--out DIR]` | Applies the `//#if` blocks for one Minecraft version: checks them, or with `--out` writes the files for that version into a folder. See [Preprocessor](/preprocess). |
 | `versionloom workflow --uses OWNER/REPO@REF` | Writes the full workflow, every step spelled out. |
 | `versionloom version` | Prints the version. |

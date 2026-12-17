@@ -20,6 +20,7 @@ version_number = "{{version}}+mc{{first}}"
 asset = "{{name}}-{{version}}-{{target}}-mc{{range}}.jar"
 batch_size = 8                             # Minecraft versions per build job
 max_builds_per_run = 0                     # cap a huge backfill per run; 0 = no cap
+changelog = "CHANGELOG.md"                 # its part for each plugin version goes into the release notes (default: none)
 
 [[note]]                                   # extra text on releases whose versions match
 when = "<1.20.5"
@@ -64,6 +65,10 @@ project = "fabric-legacy"
 ```
 
 Each build job installs `jdk` (or, with `jdk = "game"`, the Java that Minecraft version needs, at least `jdk_min`) and then `run_jdk`, which becomes `JAVA_HOME` and runs Gradle. That matters because current Fabric Loom only runs on Java 25 while older Minecraft versions compile with 21. setup-java exposes each JDK as `JAVA_HOME_<version>_X64`, so a Gradle toolchain finds the compiling JDK with `-Porg.gradle.java.installations.fromEnv=JAVA_HOME_{{jdk}}_X64`.
+
+A Paper target can also be carried to Minecraft versions older than its API with `[target.labs]`, which rewrites the built jar for them. See [Labs](/labs).
+
+Lines that differ between Minecraft versions can stay in one set of sources: `preprocess` names the files whose `//#if MC >= 1.20.5` blocks VersionLoom switches before each build. See [Preprocessor](/preprocess). `[release] changelog` and `[announce.discord]` are on [Release notes and announcements](/announce), and `[smoke]` with its `commands` and `expect` on [Server test](/server-test).
 
 A pull request check can build a few chosen versions without publishing anything. List them in `[ci]` and run `versionloom check --ci`, then `versionloom build --all --strict`, in one job that has every JDK the plan names. The newest version every target can build is added unless `newest = false`:
 

@@ -157,6 +157,54 @@ jobs:
           path: loaders-out/server-tests
           retention-days: 3
 
+  labs:
+    name: Labs / carried back to Paper 1.8.8 and 1.12.2
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            8
+            21
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/versionloom/servers
+          key: versionloom-labs-servers-${{ github.run_id }}
+          restore-keys: versionloom-labs-servers-
+      # Any command sets up the CLI.
+      - uses: ./
+        with:
+          command: validate
+          config: tests/labs/versionloom.toml
+      - name: Plan, build with Labs and start the jar on real 1.8.8 and 1.12.2 servers
+        run: |
+          VL="$HOME/.cache/versionloom-bin/versionloom"
+          "$VL" check --ci --config tests/labs/versionloom.toml --out labs-plan.json
+          jq -r '.batches[] | "\(.name): servers \([.smoke[].minecraft] | join(" "))"' labs-plan.json
+          "$VL" build --all --plan labs-plan.json --config tests/labs/versionloom.toml --out labs-out --strict
+      - name: The report and every server test
+        if: always()
+        run: |
+          cat labs-out/*.labs.md | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -q "Turned off" labs-out/*.labs.md
+          grep -q "Server.getMinecraftVersion" labs-out/*.labs.md
+          grep -q "Material.OAK_PLANKS" labs-out/*.labs.md
+          if grep -q "runtime library was not found" labs-out/*.labs.md; then echo "::error::Labs did not find Java 8's rt.jar"; exit 1; fi
+          jq -s add labs-out/server-tests/*.json > server-tests.json
+          jq -r '.[] | "\(.target) \(.minecraft) on Java \(.java): \(if .passed then "loaded" else "FAILED: \(.reason)" end)"' server-tests.json | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e 'all(.[]; .passed)' server-tests.json
+          for v in 1.8.8 1.12.2; do jq -e --arg v "$v" 'any(.[]; .minecraft == $v and .java == 8)' server-tests.json > /dev/null || { echo "::error::no server test on $v"; exit 1; }; done
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: labs-server-logs
+          path: labs-out
+          retention-days: 3
+
   template:
     name: Template / build and server test
     needs: unit
@@ -392,7 +440,7 @@ jobs:
 
   release:
     name: Release
-    needs: [unit, configstackmc-plan, loaders, template, reusable, e2e-publish, version]
+    needs: [unit, configstackmc-plan, loaders, labs, template, reusable, e2e-publish, version]
     if: >-
       always() && github.event_name == 'push'
       && github.ref_name == github.event.repository.default_branch
@@ -400,6 +448,7 @@ jobs:
       && needs.unit.result == 'success'
       && needs.configstackmc-plan.result == 'success'
       && needs.loaders.result == 'success'
+      && needs.labs.result == 'success'
       && needs.template.result == 'success'
       && needs.reusable.result == 'success'
       && needs.e2e-publish.result == 'success'

@@ -53,8 +53,11 @@ ConfigStackMC v1.1.0, MC 1.20.5–1.20.6 (latest)
 - **Set up in one command.** `versionloom init` reads your Gradle or Maven project and writes the config and a workflow whose only job is one `uses:` line.
 - **Cheap to run.** One backfill, then a daily check of a few seconds with no Java and no Gradle. Builds start only when something is missing.
 - **Honest grouping.** Neighbouring versions share a release only when their jars are the same code, and a release never spans a gap.
-- **Tested on a real server.** With [`[smoke]`](https://theetr.github.io/VersionLoom/server-test), each new jar is started on a real server of its platform before it is released, Forge back to 1.12.2 included. A jar that does not load is held back.
+- **Tested on a real server.** With [`[smoke]`](https://theetr.github.io/VersionLoom/server-test), each new jar is started on a real server of its platform before it is released, Forge back to 1.12.2 included. It can run your commands and look for their output too. A jar that does not load is held back.
+- **One set of sources.** A built-in [preprocessor](https://theetr.github.io/VersionLoom/preprocess) switches `//#if MC >= 1.20.5` blocks for each version before it is built, with no Gradle plugin.
+- **Older servers too (Labs).** [`[target.labs]`](https://theetr.github.io/VersionLoom/labs) rewrites a Paper plugin jar so it also runs on Minecraft versions older than its API, down to 1.8.8, and says exactly what was carried over and what was not.
 - **Out to the stores.** The same jars can go on to [Modrinth, CurseForge and Hangar](https://theetr.github.io/VersionLoom/uploads), each listed for exactly the versions it was built for. `versionloom stores` checks your tokens first.
+- **Your changelog, everywhere.** The part of your `CHANGELOG.md` for each version goes into its releases and store uploads, and new releases can be [announced on Discord](https://theetr.github.io/VersionLoom/announce).
 - **Safe to repeat.** Every step can run again. A failed job leaves its versions for the next run, and a visible release always has its files.
 - **A single Rust binary.** Runs as a GitHub Action or on your own machine: Linux, macOS, Windows.
 
@@ -74,11 +77,13 @@ versionloom init
 ```yaml
 jobs:
   release:
-    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v1
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
     secrets: inherit
 ```
 
 Commit both, allow Actions to write (**Settings → Actions → General → Read and write permissions**), and run the workflow once by hand with **dry_run** on to see what it would release. Then run it for real: the first run builds every version, and from then on it runs every day by itself.
+
+**Using `@v1`?** Change it to `@v2` in that one line. Nothing else has to change; [Moving from v1 to v2](https://theetr.github.io/VersionLoom/getting-started#moving-from-v1-to-v2) lists what is new.
 
 The [getting started guide](https://theetr.github.io/VersionLoom/getting-started) has the details, and a full Paper and Fabric setup is in [examples/configstackmc](examples/configstackmc/versionloom.toml).
 
@@ -118,6 +123,9 @@ The full documentation is at **[theetr.github.io/VersionLoom](https://theetr.git
 | [Server test](https://theetr.github.io/VersionLoom/server-test) | Starting each new jar on a real server before release |
 | [Uploads](https://theetr.github.io/VersionLoom/uploads) | Sending jars to Modrinth, CurseForge and Hangar, and their tokens |
 | [Compatibility table](https://theetr.github.io/VersionLoom/compatibility-table) | A table of versions and jars in your README, kept up to date |
+| [Preprocessor](https://theetr.github.io/VersionLoom/preprocess) | `//#if MC >= 1.20.5` blocks in your sources, switched for each version |
+| [Release notes and Discord](https://theetr.github.io/VersionLoom/announce) | Your changelog in every release, and announcing new releases on Discord |
+| [Labs](https://theetr.github.io/VersionLoom/labs) | Carrying a Paper plugin back to older Minecraft versions, with a report of each change |
 | [How it works](https://theetr.github.io/VersionLoom/how-it-works) | Runs, grouping, naming, costs and limitations |
 | [Reference](https://theetr.github.io/VersionLoom/reference) | The reusable workflow, the action's inputs and every command of the CLI |
 
@@ -127,7 +135,7 @@ VersionLoom covers one step of a multi-version project: deciding what to build, 
 
 | Tool | What it does | How it fits with VersionLoom |
 |:--|:--|:--|
-| Stonecutter, Architectury and other preprocessors | Let one codebase compile for many Minecraft versions and loaders | They make your code build for a version; VersionLoom decides which versions to build, builds them and releases them. Use them together. |
+| Stonecutter, Architectury and other preprocessors | Let one codebase compile for many Minecraft versions and loaders | They make your code build for a version; VersionLoom decides which versions to build, builds them and releases them. Its own preprocessor covers simple `//#if` blocks; for more, use them together. |
 | [mc-publish](https://github.com/Kir-Antipov/mc-publish) and similar upload actions | Upload jars you already built, for the game versions you list | VersionLoom finds the versions itself and lists each jar for exactly the versions it was built for. `versionloom modrinth` can feed another uploader. |
 | A hand-written build matrix | Builds the versions you listed when you wrote it | Needs editing for every new Minecraft version, rebuilds everything on each run and puts each jar in its own release. |
 
@@ -135,7 +143,7 @@ VersionLoom covers one step of a multi-version project: deciding what to build, 
 
 #### Does VersionLoom port my code to new Minecraft versions?
 
-No. It runs your build for each version. If your code uses something a version does not have, that build fails and the release says so. Projects that span many versions usually keep small compatibility code on their side; ConfigStackMC uses a `//#if MC >= 1.20.5` preprocessor in its Gradle build.
+No. It runs your build for each version. If your code uses something a version does not have, that build fails and the release says so. For Paper plugins on older versions there is one exception: [Labs](https://theetr.github.io/VersionLoom/labs) rewrites the built jar to stand in for what the old API lacks. Where your code has to differ between versions, the built-in [preprocessor](https://theetr.github.io/VersionLoom/preprocess) lets you keep both forms in one file, in `//#if MC >= 1.20.5` blocks.
 
 #### What happens when Mojang releases a new version?
 
@@ -173,7 +181,7 @@ Found a version where a release is wrong? Open an issue with the release name an
 cargo test
 ```
 
-The **Self-test** workflow runs the unit tests, a read-only plan for ConfigStackMC against live data, real server tests of a tiny Folia, Velocity, Quilt, NeoForge and Forge project ([tests/loaders](tests/loaders)), a build of the [template](template), the reusable workflow as a dry run, and an end-to-end run with a tiny Paper plugin and Fabric mod ([tests/fixture](tests/fixture)): real builds, a real server for each version, real releases under `selftest-` tags, and their removal at the end. On push in a public repository that last part is a dry run, so watchers get no notifications for test releases. When `Cargo.toml` has a version with no release yet and everything passed, it releases the VersionLoom binaries for Linux, macOS and Windows.
+The **Self-test** workflow runs the unit tests, a read-only plan for ConfigStackMC against live data, real server tests of a tiny Folia, Velocity, Quilt, NeoForge and Forge project ([tests/loaders](tests/loaders)), a plugin carried back to Paper 1.8.8 and 1.12.2 by Labs ([tests/labs](tests/labs)), a build of the [template](template), the reusable workflow as a dry run, and an end-to-end run with a tiny Paper plugin and Fabric mod ([tests/fixture](tests/fixture)): real builds, a real server for each version, real releases under `selftest-` tags, and their removal at the end. On push in a public repository that last part is a dry run, so watchers get no notifications for test releases. When `Cargo.toml` has a version with no release yet and everything passed, it releases the VersionLoom binaries for Linux, macOS and Windows.
 
 ## Acknowledgements
 

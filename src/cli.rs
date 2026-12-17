@@ -32,6 +32,8 @@ Usage: versionloom <command> [options]
   table      update the compatibility table in the README ([table] in versionloom.toml)
   legacy     mark releases made before VersionLoom with \"[Legacy]\" (dry run unless --apply)
   stores     check the Modrinth, CurseForge and Hangar tokens (reads only, sends nothing)
+  labs       carry a Paper or Spigot plugin jar back to older Minecraft versions (Labs)
+  preprocess apply //#if MC >= 1.20.5 lines for one Minecraft version (checks them, or writes copies)
   modrinth   print what each current release would send to Modrinth
   validate   read versionloom.toml and report problems
   workflow   write the full GitHub Actions workflow, every step spelled out (init writes a short one)
@@ -55,6 +57,12 @@ Options (where they apply):
   legacy:   --apply   --before DATE
   modrinth: --all
   stores:   --strict (exit 1 when a store is not ready)
+  labs:     --jar FILE   --check 1.8.8,1.12.2 (the APIs to check against)   --api paper|spigot
+            --shims DIR (your own shims, Java sources)   --java 8   --out FILE (default: FILE-labs.jar)
+            --report FILE (default: the out file with .md)   --strict (exit 1 when something is not resolved)
+            --api-jars LABEL=JAR:JAR;LABEL=JAR (use these jars instead of downloading the APIs)
+  preprocess: --minecraft 1.20.4   --target ID (default: the one target with preprocess) | --paths A,B
+            --platform fabric   --java 21   --out DIR (write processed copies; without it, only check)
   workflow: --uses OWNER/REPO@REF   --out FILE|-
 
 Documentation: https://theetr.github.io/VersionLoom/
@@ -70,8 +78,10 @@ struct Args {
 
 impl Args {
     fn parse(argv: &[String]) -> Result<Args> {
-        const VALUE: [&str; 11] =
-            ["config", "repository", "plugin-version", "rebuild", "out", "plan", "batch", "batch-id", "results", "before", "uses"];
+        const VALUE: [&str; 22] = [
+            "config", "repository", "plugin-version", "rebuild", "out", "plan", "batch", "batch-id", "results", "before", "uses", "jar", "check",
+            "api", "shims", "java", "api-jars", "report", "minecraft", "platform", "paths", "target",
+        ];
         const FLAG: [&str; 10] = ["dry-run", "strict", "apply", "all", "ci", "help", "no-smoke", "print", "force", "full"];
         let mut it = argv.iter();
         let command = it.next().cloned().unwrap_or_else(|| "help".into());
@@ -472,9 +482,33 @@ fn publish(args: &Args) -> Result<i32> {
     let results = args.get("results").map(PathBuf::from);
     let mut say = summary;
     let outcome = Publisher::new(&config, &mut gh, args.flag("dry-run"), &mut say).run(&plan, results.as_deref())?;
+    if let Some(discord) = &config.discord {
+        announce(discord, &config.name, &plan.plugin_version, &plan.repository, &outcome.created, args.flag("dry-run"));
+    }
     Ok(if !outcome.problems.is_empty() && args.flag("strict") { 1 } else { 0 })
 }
 
+
+/// Post one Discord message about the releases this run created. A failure is reported, not fatal:
+/// the releases are out either way.
+fn announce(discord: &crate::config::Discord, name: &str, version: &str, repository: &str, created: &[(String, String)], dry: bool) {
+    let payload = match crate::announce::message(discord, name, version, repository, created) {
+        Ok(Some(p)) => p,
+        Ok(None) => return,
+        Err(e) => return summary(&format!("- ⚠️ Discord: {e}")),
+    };
+    let url = std::env::var("DISCORD_WEBHOOK_URL").unwrap_or_default();
+    if dry {
+        summary(&format!("- Discord (dry run, not sent): {}", payload["content"].as_str().unwrap_or_default().lines().next().unwrap_or_default()));
+    } else if url.trim().is_empty() {
+        summary("- Discord: the DISCORD_WEBHOOK_URL secret is not set, so nothing was posted");
+    } else {
+        match crate::announce::send(url.trim(), &payload) {
+            Ok(()) => summary(&format!("- Discord: announced {} new release(s)", created.len())),
+            Err(e) => summary(&format!("- ⚠️ Discord: {e}")),
+        }
+    }
+}
 // ----------------------------------------------------------------------------- legacy
 
 fn legacy(args: &Args) -> Result<i32> {
@@ -665,6 +699,7 @@ fn modrinth(args: &Args) -> Result<i32> {
 
 fn validate(args: &Args) -> Result<i32> {
     let config = args.config()?;
+    let checked = check_preprocess(&config)?;
     let targets: Vec<String> = config.targets.iter().map(|t| format!("{} ({}, {})", t.id, t.platform, t.build)).collect();
     println!(
         "{}: OK, {} v{}, targets: {}",
@@ -673,9 +708,80 @@ fn validate(args: &Args) -> Result<i32> {
         args.plugin_version(&config)?,
         targets.join(", ")
     );
+    if checked > 0 {
+        println!("preprocess: {checked} file(s) checked");
+    }
     Ok(0)
 }
 
+
+/// Check every //#if line of the targets that preprocess, for their oldest and newest version.
+fn check_preprocess(config: &Config) -> Result<usize> {
+    let mut files = 0;
+    for target in config.targets.iter().filter(|t| !t.preprocess.is_empty()) {
+        let first = if target.minimum.is_empty() { config.minecraft_minimum.clone() } else { target.minimum.clone() };
+        let last = if target.maximum.is_empty() { "99.0".to_string() } else { target.maximum.clone() };
+        let picks: Vec<Option<String>> = if target.per_version() { vec![Some(first), Some(last)] } else { vec![None] };
+        let found = crate::preprocess::files(&config.root, &target.preprocess)?;
+        for file in &found {
+            let Ok(text) = std::fs::read_to_string(file) else { continue };
+            let name = file.strip_prefix(&config.root).unwrap_or(file).to_string_lossy().into_owned();
+            for minecraft in &picks {
+                let ctx = crate::preprocess::Context { minecraft: minecraft.clone(), java: Some(21), platform: target.platform.clone() };
+                crate::preprocess::process(&text, crate::preprocess::marker(file).unwrap_or("//#"), &ctx, &name)
+                    .map_err(|e| fail!("target {}: {e}", target.id))?;
+            }
+        }
+        files += found.len();
+    }
+    Ok(files)
+}
+
+fn preprocess(args: &Args) -> Result<i32> {
+    let minecraft = args.get("minecraft").map(String::from);
+    let (root, paths, platform) = match args.get("paths") {
+        Some(list) => (PathBuf::from("."), list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>(), args.or("platform", "")),
+        None => {
+            let config = args.config()?;
+            let target = match args.get("target") {
+                Some(id) if config.has_target(id) => config.target(id).clone(),
+                Some(id) => return Err(fail!("versionloom.toml has no target {id}")),
+                None => match config.targets.iter().filter(|t| !t.preprocess.is_empty()).collect::<Vec<_>>().as_slice() {
+                    [one] => (*one).clone(),
+                    [] => return Err(fail!("no target has preprocess = [...]; name the files with --paths")),
+                    _ => return Err(fail!("more than one target preprocesses; pick one with --target")),
+                },
+            };
+            if target.preprocess.is_empty() {
+                return Err(fail!("target {} has no preprocess = [...]", target.id));
+            }
+            (config.root.clone(), target.preprocess.clone(), args.get("platform").map(String::from).unwrap_or(target.platform.clone()))
+        }
+    };
+    let java = match args.get("java") {
+        Some(j) => Some(j.parse::<u32>().map_err(|_| fail!("--java must be a number"))?),
+        None => None,
+    };
+    let ctx = crate::preprocess::Context { minecraft, java, platform };
+    match args.get("out") {
+        Some(out) => {
+            let count = crate::preprocess::to_folder(&root, &paths, Path::new(out), &ctx)?;
+            println!("preprocess: {count} file(s) with //#if lines written to {out}");
+        }
+        None => {
+            let mut count = 0;
+            for file in crate::preprocess::files(&root, &paths)? {
+                let Ok(text) = std::fs::read_to_string(&file) else { continue };
+                let name = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().into_owned();
+                if crate::preprocess::process(&text, crate::preprocess::marker(&file).unwrap_or("//#"), &ctx, &name)?.is_some() {
+                    count += 1;
+                }
+            }
+            println!("preprocess: {count} file(s) with //#if lines, all readable (use --out DIR to write them)");
+        }
+    }
+    Ok(0)
+}
 pub fn workflow_text(uses: &str, config_file: &str) -> String {
     TEMPLATE.replace("TheETR/VersionLoom@main", uses).replace("versionloom.toml", config_file)
 }
@@ -724,6 +830,8 @@ pub fn main(argv: Vec<String>) -> i32 {
         "workflow" => workflow,
         "init" => init,
         "stores" => stores,
+        "labs" => labs,
+        "preprocess" => preprocess,
         other => {
             eprintln!("versionloom: unknown command {other}\n\n{HELP}");
             return 2;
@@ -775,4 +883,34 @@ fn stores(args: &Args) -> Result<i32> {
         summary(&format!("- {} {}: {}", if c.ok { "✓" } else { "✗" }, c.store, c.lines.join("; ")));
     }
     Ok(if checks.iter().any(|c| !c.ok) && args.flag("strict") { 1 } else { 0 })
+}
+
+// ----------------------------------------------------------------------------- labs
+
+fn labs(args: &Args) -> Result<i32> {
+    let jar_path = PathBuf::from(args.get("jar").ok_or_else(|| fail!("labs needs --jar FILE"))?);
+    let jar = std::fs::read(&jar_path).map_err(|e| fail!("{}: {e}", jar_path.display()))?;
+    let jar_name = jar_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut local_api = Vec::new();
+    if let Some(spec) = args.get("api-jars") {
+        for part in spec.split(';').filter(|p| !p.is_empty()) {
+            let (label, jars) = part.split_once('=').ok_or_else(|| fail!("--api-jars wants LABEL=JAR:JAR;LABEL=JAR, not {part}"))?;
+            local_api.push((label.to_string(), jars.split(':').map(PathBuf::from).collect()));
+        }
+    }
+    let check: Vec<String> = args.or("check", "").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    if check.is_empty() && local_api.is_empty() {
+        return Err(fail!("labs needs --check with the Minecraft versions to check against, like --check 1.8.8,1.12.2"));
+    }
+    let java: u32 = args.or("java", "8").parse().map_err(|_| fail!("--java must be a number"))?;
+    let settings = crate::labs::Settings { check, api: args.or("api", "paper"), shims: args.get("shims").map(PathBuf::from), java, local_api };
+    let (out_jar, report) = crate::labs::run(&jar, &jar_name, &settings, &|k| std::env::var(k).ok(), &|line| log(line))?;
+    let default_out = jar_path.with_file_name(format!("{}-labs.jar", jar_name.trim_end_matches(".jar")));
+    let out = args.get("out").map(PathBuf::from).unwrap_or(default_out);
+    std::fs::write(&out, out_jar)?;
+    let report_path = args.get("report").map(PathBuf::from).unwrap_or_else(|| out.with_extension("md"));
+    std::fs::write(&report_path, report.markdown())?;
+    summary(&format!("Labs: {} → {}: {}", jar_name, out.display(), report.summary()));
+    summary(&format!("Report: {}", report_path.display()));
+    Ok(if args.flag("strict") && !report.clean() { 1 } else { 0 })
 }

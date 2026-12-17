@@ -154,3 +154,31 @@ fn unknown_command_and_version() {
     assert_eq!(code, 0);
     assert!(out.starts_with("VersionLoom "));
 }
+
+#[test]
+fn preprocess_applies_per_version_and_puts_sources_back() {
+    let text = TOML.replace("patch = \"fabric.mod.json\"", "patch = \"fabric.mod.json\"\npreprocess = [\"src\"]");
+    let root = project(&text);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let source = "//#if MC >= 1.20.5\nnew\n//#else\nold\n//#endif\n";
+    std::fs::write(root.join("src/Mod.java"), source).unwrap();
+    let config = load(&root.join("versionloom.toml")).unwrap();
+    let seen = std::cell::RefCell::new(Vec::new());
+    let mut runner = |command: &str, cwd: &Path| {
+        let mc = command.split('\'').nth(3).unwrap().to_string();
+        let compiled = std::fs::read_to_string(cwd.join("src/Mod.java")).unwrap();
+        seen.borrow_mut().push((mc.clone(), compiled.split_whitespace().collect::<Vec<_>>().join(" ")));
+        std::fs::create_dir_all(cwd.join("out")).unwrap();
+        std::fs::write(cwd.join("out/mini.jar"), jar(&[("fabric.mod.json", &mod_json(&mc)), ("Mod.class", compiled.as_bytes())])).unwrap();
+        0
+    };
+    let out = root.join("vl-out");
+    let results = run_batch(&config, &batch(&["1.20.4", "1.21"]), "0.4.2", &out, &mut runner, &mut |_| {}, &mut |_| {}).unwrap();
+    assert!(results.iter().all(|r| r.status == "built"), "{results:?}");
+    assert_eq!(seen.into_inner(), vec![("1.20.4".to_string(), "old".to_string()), ("1.21".to_string(), "new".to_string())]);
+    assert_eq!(std::fs::read_to_string(root.join("src/Mod.java")).unwrap(), source);
+    assert!(!root.join(".versionloom-preprocess").exists());
+    // Different code, so the two versions cannot share a jar.
+    assert_ne!(results[0].fingerprint, results[1].fingerprint);
+    let _ = std::fs::remove_dir_all(&root);
+}

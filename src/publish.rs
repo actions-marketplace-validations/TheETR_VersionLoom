@@ -75,6 +75,8 @@ pub fn load_results(dir: Option<&Path>) -> Result<Results> {
 #[derive(Debug, Default)]
 pub struct Summary {
     pub published: Vec<String>,
+    /// (tag, title) of the releases this run created, oldest Minecraft first
+    pub created: Vec<(String, String)>,
     pub held: Vec<String>,
     pub nothing_built: Vec<String>,
     pub problems: Vec<String>,
@@ -239,6 +241,7 @@ impl<'a> Publisher<'a> {
         let live_all = if !self.dry || self.gh.has_token() { self.gh.releases(true)? } else { Vec::new() };
         let by_tag: HashMap<String, Value> = live_all.iter().map(|r| (text(r, "tag_name").to_string(), r.clone())).collect();
         let mut done: BTreeSet<String> = BTreeSet::new();
+        let mut created: Vec<(String, String)> = Vec::new();
         let mut failures: Vec<String> = Vec::new();
         for group in &outcome.groups {
             let live = by_tag.get(&group.info.tag);
@@ -250,6 +253,9 @@ impl<'a> Publisher<'a> {
             match self.publish_group(group, live, &repository, &current) {
                 Ok(()) => {
                     done.insert(group.info.tag.clone());
+                    if group.is_new {
+                        created.push((group.info.tag.clone(), notes::title(self.config, &group.info, &current)?));
+                    }
                 }
                 Err(e) => failures.push(format!("{}: {e}", group.info.tag)),
             }
@@ -308,6 +314,6 @@ impl<'a> Publisher<'a> {
             self.say(&format!("- ⚠️ {p}"));
         }
         let _ = std::fs::remove_dir_all(&self.work);
-        Ok(Summary { published: done.into_iter().collect(), held: outcome.held, nothing_built: outcome.nothing_built, problems })
+        Ok(Summary { published: done.into_iter().collect(), created, held: outcome.held, nothing_built: outcome.nothing_built, problems })
     }
 }

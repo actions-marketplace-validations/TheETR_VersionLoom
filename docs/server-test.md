@@ -22,3 +22,27 @@ eula = true                                # accepts the Minecraft EULA (https:/
 - **When a test fails,** that version's release waits, as if its build had failed, and the job summary shows the reason. The job log shows the part of the server log around the problem, and the whole log is in the build job's artifact under `server-tests/`. With `block = false` the result is only reported.
 
 What it costs, measured in VersionLoom's own self-test on GitHub's standard runner (Minecraft 1.20.4 to 1.21.1): one server takes 30 to 50 seconds on Paper and 27 to 57 seconds on Fabric, from starting Java until it has stopped, including the first download of the Minecraft server. Two at a time, five versions add about two minutes to a build job. A new Minecraft version therefore adds about a minute per target, and a first backfill of 40 versions roughly 15 minutes per target. The other platforms, from the same self-test: Folia about 30 seconds, Velocity 5, Quilt about 50, NeoForge and Forge 20 to 50 seconds plus about 30 for their installer the first time.
+
+## Commands and expected text
+
+Loading is the first check. To check that your plugin or mod actually does something, give the server commands to run once it has started, and text its log has to show:
+
+```toml
+[smoke]
+eula = true
+commands = ["list", "myplugin info"]       # sent to the console once the server is done starting
+expect = ["players online", "MyPlugin is enabled"]   # each must appear in the server log
+```
+
+The commands go to the server console one by one, before `stop`, so what they print is in the log. A jar whose log never shows one of the `expect` texts fails its test the same way as one that does not load, and the reason names the missing text. A leading `/` is dropped, and a command must be one line.
+
+A target can have its own lists, which replace the ones in `[smoke]` for that target, for example when a Fabric mod and a Paper plugin answer different commands:
+
+```toml
+[[target]]
+id = "fabric"
+# ...
+[target.smoke]
+commands = ["mymod status"]
+expect = ["MyMod is ready"]
+```

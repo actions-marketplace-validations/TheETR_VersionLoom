@@ -1,0 +1,32 @@
+# VersionLoom's self-test for Labs: a small Bukkit plugin built against a newer API (with javac, no
+# Gradle), carried back to Minecraft 1.8.8 and 1.12.2 by [target.labs], then started on real Paper
+# servers of both. Nothing is released from it: the self-test runs `check --ci` and `build --all`.
+
+name = "VersionLoomLabs"
+
+[version]
+value = "0.1.0"
+
+[minecraft]
+minimum = "1.8.8"
+maximum = "1.12.2"
+
+[ci]
+versions = ["1.8.8", "1.12.2"]
+newest = false
+
+[[target]]
+id = "paper"
+platform = "paper"
+build = "once"
+jdk = 21
+command = "./build.sh $JAVA_HOME_{{jdk}}_X64"
+artifact = "out/*.jar"
+
+[target.labs]
+check = ["1.8.8", "1.12.2"]
+shims = "shims"
+
+# eula = true accepts the Minecraft EULA (https://aka.ms/MinecraftEULA) for these test servers.
+[smoke]
+eula = true

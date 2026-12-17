@@ -25,6 +25,10 @@ versions = ["1.18.2", "1.20.4", "1.20.5", "1.21.11", "26.1"]
 # eula = true accepts the Minecraft EULA (https://aka.ms/MinecraftEULA) for these test servers.
 [smoke]
 eula = true
+# Sent to the server console once it has started; the test fails if the log does not show each
+# expected text. Here: both jars say they are enabled, and the server answers the list command.
+commands = ["list"]
+expect = ["Example is enabled", "players online"]
 
 # Send new jars on to Modrinth and CurseForge too (CurseForge takes the Fabric mod, Modrinth both).
 # repository secrets named MODRINTH_TOKEN and CURSEFORGE_TOKEN; a store without its token is skipped.
@@ -70,6 +74,7 @@ command = """chmod +x ./gradlew && ./gradlew :{{project}}:clean :{{project}}:bui
 artifact = "{{project}}/build/libs/*.jar"
 exclude = ["*-sources.jar", "*-dev.jar"]
 patch = "fabric.mod.json"     # the shared jar names exactly the versions it is released for
+preprocess = ["fabric/src/main/java"]   # //#if MC >= 1.20.5 lines in the sources pick code per version
 requirements = "Needs Fabric Loader {{fabric_loader}} or newer, Fabric API and Java {{java}} or newer."
 missing = "There is no Fabric jar yet: {{reason}}. It is added to this release once it is out."
 

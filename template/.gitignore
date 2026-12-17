@@ -6,3 +6,4 @@ run/
 *.iml
 .vscode/
 versionloom-out/
+.versionloom-preprocess/

@@ -21,11 +21,13 @@ hero:
 
 features:
   - title: One line of workflow
-    details: "<code>versionloom init</code> reads your Gradle or Maven project and writes the config and a workflow whose whole job is <code>uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v1</code>."
+    details: "<code>versionloom init</code> reads your Gradle or Maven project and writes the config and a workflow whose whole job is <code>uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2</code>."
   - title: Seven platforms
     details: Paper, Folia, Velocity, Fabric, Quilt, NeoForge and Forge, from the oldest Minecraft version you support to the newest release.
   - title: Tested on a real server
     details: Each new jar is started on a real server for every Minecraft version it is new for. A jar that does not load is held back, with the reason.
+  - title: One set of sources
+    details: "A built-in preprocessor switches <code>//#if MC &gt;= 1.20.5</code> blocks for each version before it is built, and your changelog goes into every release."
   - title: Cheap to run
     details: One backfill, then a daily check of a few seconds with no Java and no Gradle. Builds start only when something is missing.
   - title: Honest grouping
