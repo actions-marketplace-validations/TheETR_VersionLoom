@@ -61,6 +61,7 @@ verify() {
     meta=$(unzip -p "$work/fabric.jar" fabric.mod.json | jq -c '.depends.minecraft')
     wanted_meta=$(jq -c 'if length == 1 then .[0] else . end' <<<"$versions")
     [ "$meta" = "$wanted_meta" ] || problems+=("$tag: fabric.mod.json names $meta, expected $wanted_meta")
+    grep -q "| Server test |" <<<"$body" || problems+=("$tag: the release notes have no Server test column")
     echo "OK $tag: \"$(jq -r .name <<<"$release")\" with $(jq -r 'join(", ")' <<<"$files")"
   done
 

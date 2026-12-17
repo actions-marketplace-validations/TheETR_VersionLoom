@@ -13,6 +13,10 @@ name: Self-test
 #    and publishing is a dry run that must show exactly the expected releases.
 # 4. Other loaders: a tiny Folia and Velocity plugin and Quilt, NeoForge and Forge mod (tests/loaders) are
 #    built and started on real servers, Forge 1.12.2 on Java 8 among them.
+#    Labs (tests/labs, tests/labs-fabric) carries a plugin back to Paper 1.8.8 and 1.12.2 and a mod back to
+#    Fabric 1.20.1 and 1.18.2. Adapt (tests/adapt): a build broken on 1.21.4 on purpose falls back to the
+#    1.21.3 jar, which loads on a real 1.21.4 server, and a plugin that calls something gone gets an API
+#    break warning instead.
 # 5. Template: the template project (template/) builds on its own defaults, `versionloom init` reads it,
 #    and its pull request versions are built and started on real Paper and Fabric servers.
 # 6. Reusable workflow: .github/workflows/versionloom.yml, called the way a project calls it, on the
@@ -203,6 +207,117 @@ jobs:
         with:
           name: labs-server-logs
           path: labs-out
+          retention-days: 3
+
+  labs-fabric:
+    name: Labs / Fabric mod carried back to 1.20.1 and 1.18.2
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            25
+            21
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/versionloom/servers
+          key: versionloom-labs-fabric-${{ github.run_id }}
+          restore-keys: versionloom-labs-fabric-
+      # Any command sets up the CLI.
+      - uses: ./
+        with:
+          command: validate
+          config: tests/labs-fabric/versionloom.toml
+      - name: The built-in shims use the right intermediary names (checked against Yarn)
+        run: |
+          yarn=$(curl -fsS https://meta.fabricmc.net/v2/versions/yarn/1.21.1 | jq -r '.[0].version')
+          curl -fsSL -o yarn.jar "https://maven.fabricmc.net/net/fabricmc/yarn/$yarn/yarn-$yarn-v2.jar"
+          unzip -p yarn.jar mappings/mappings.tiny > yarn.tiny
+          grep -P '^c\tnet/minecraft/class_2960\tnet/minecraft/util/Identifier$' yarn.tiny
+          grep -P '^\tm\t\(Ljava/lang/String;Ljava/lang/String;\)Lnet/minecraft/class_2960;\tmethod_60655\tof$' yarn.tiny
+          grep -P '^\tm\t\(Ljava/lang/String;\)Lnet/minecraft/class_2960;\tmethod_60654\tof$' yarn.tiny
+          grep -P '^\tm\t\(Ljava/lang/String;\)Lnet/minecraft/class_2960;\tmethod_60656\tofVanilla$' yarn.tiny
+      - name: Plan, build 1.21.1, carry it back with Labs and start every jar on a real Fabric server
+        run: |
+          VL="$HOME/.cache/versionloom-bin/versionloom"
+          "$VL" check --ci --config tests/labs-fabric/versionloom.toml --out labs-plan.json
+          jq -r '.batches[] | "\(.name): \([.items[] | "\(.minecraft)\(if .donor then " (from \(.donor.minecraft))" else "" end)"] | join(", "))"' labs-plan.json
+          "$VL" build --all --plan labs-plan.json --config tests/labs-fabric/versionloom.toml --out labs-out --strict
+      - name: The reports and every server test
+        if: always()
+        run: |
+          cat labs-out/*.labs.md | tee -a "$GITHUB_STEP_SUMMARY"
+          for v in 1.18.2 1.20.1; do
+            grep -q "mixin NewMixin" "labs-out/fabric-$v.labs.md" || { echo "::error::$v: NewMixin was not turned off"; exit 1; }
+            grep -q "class_2960.method_60655" "labs-out/fabric-$v.labs.md" || { echo "::error::$v: Identifier.of was not redirected"; exit 1; }
+            if grep -q "No JDK newer" "labs-out/fabric-$v.labs.md"; then echo "::error::$v: Labs found no JDK to read Java's classes from"; exit 1; fi
+          done
+          jq -s add labs-out/server-tests/*.json > server-tests.json
+          jq -r '.[] | "\(.target) \(.minecraft) on Java \(.java): \(if .passed then "loaded" else "FAILED: \(.reason)" end)"' server-tests.json | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e 'all(.[]; .passed)' server-tests.json
+          for v in 1.18.2 1.20.1 1.21.1; do jq -e --arg v "$v" 'any(.[]; .minecraft == $v)' server-tests.json > /dev/null || { echo "::error::no server test on $v"; exit 1; }; done
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: labs-fabric-server-logs
+          path: labs-out
+          retention-days: 3
+
+  adapt:
+    name: Adapt / a broken build falls back to a jar that fits, or warns
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            25
+            21
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/versionloom/servers
+          key: versionloom-adapt-${{ github.run_id }}
+          restore-keys: versionloom-adapt-
+      # Any command sets up the CLI.
+      - uses: ./
+        with:
+          command: validate
+          config: tests/adapt/versionloom.toml
+      - name: Plan and build; 1.21.4 does not build, so VersionLoom adapts
+        run: |
+          VL="$HOME/.cache/versionloom-bin/versionloom"
+          "$VL" check --ci --config tests/adapt/versionloom.toml --out adapt-plan.json
+          "$VL" build --all --plan adapt-plan.json --config tests/adapt/versionloom.toml --out adapt-out
+      - name: paper 1.21.4 uses the 1.21.3 jar and loads; drifting 1.21.4 names what is missing
+        if: always()
+        run: |
+          VL="$HOME/.cache/versionloom-bin/versionloom"
+          cat adapt-out/*.adapt.md | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e '.status == "built" and .values.adapted == "1.21.4 from 1.21.3"' adapt-out/paper-1.21.4.result.json
+          [ "$(jq -r .fingerprint adapt-out/paper-1.21.4.result.json)" = "$(jq -r .fingerprint adapt-out/paper-1.21.3.result.json)" ]
+          jq -e '.status == "failed" and (.reason | contains("Adapting did not help")) and (.reason | contains("getNoSuchThing"))' adapt-out/drifting-1.21.4.result.json
+          jq -e '.status == "built"' adapt-out/drifting-1.21.3.result.json
+          jq -s add adapt-out/server-tests/*.json > server-tests.json
+          jq -r '.[] | "\(.target) \(.minecraft): \(if .passed then "loaded" else "FAILED: \(.reason)" end)"' server-tests.json | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -e '[.[] | select(.target == "paper" and .passed) | .minecraft] | sort == ["1.21.3", "1.21.4"]' server-tests.json
+          # The same warning on its own, as a developer would run it.
+          if "$VL" breaks --jar adapt-out/drifting-1.21.3.jar --minecraft 1.21.4 --java 21 > breaks.txt; then cat breaks.txt; echo "::error::breaks found nothing"; exit 1; fi
+          cat breaks.txt
+          grep -q "getNoSuchThing" breaks.txt
+          "$VL" breaks --jar adapt-out/paper-1.21.3.jar --minecraft 1.21.4 --java 21
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adapt-server-logs
+          path: adapt-out
           retention-days: 3
 
   template:
@@ -396,8 +511,8 @@ jobs:
           jq -e '[.[] | select(.store == "curseforge")] | length == 2 and all(.[]; .target == "fabric")' uploads.json
           jq -e '[.[] | select(.store == "modrinth" and .target == "fabric")] | all(.[]; .dependencies == [{"project":"fabric-api","type":"optional"}])' uploads.json
           "$VL" table --dry-run --config tests/fixture/with-stores.toml | tee table.md
-          grep -q '^| 1.21.1 | ✓ | ✓ | \[selftest-v0.1.0-mc1.20.5\]' table.md
-          grep -q '^| 1.20.4 | ✓ | ✓ | \[selftest-v0.1.0-mc1.20.4\]' table.md
+          grep -q '^| 1.21.1 | ✅ | ✅ | \[selftest-v0.1.0-mc1.20.5\]' table.md
+          grep -q '^| 1.20.4 | ✅ | ✅ | \[selftest-v0.1.0-mc1.20.4\]' table.md
       - name: The next daily check finds nothing to do
         if: env.REAL_RELEASES == 'true'
         id: again
@@ -440,7 +555,7 @@ jobs:
 
   release:
     name: Release
-    needs: [unit, configstackmc-plan, loaders, labs, template, reusable, e2e-publish, version]
+    needs: [unit, configstackmc-plan, loaders, labs, labs-fabric, adapt, template, reusable, e2e-publish, version]
     if: >-
       always() && github.event_name == 'push'
       && github.ref_name == github.event.repository.default_branch

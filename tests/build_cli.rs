@@ -25,6 +25,9 @@ command = "mkdir -p out && printf '%s' '{{minecraft}}' > out/mc.txt"
 artifact = "out/*.jar"
 exclude = ["*-sources.jar"]
 patch = "fabric.mod.json"
+
+[adapt]
+enabled = false
 "#;
 
 fn project(text: &str) -> PathBuf {
@@ -47,7 +50,7 @@ fn batch(mcs: &[&str]) -> Batch {
         java_versions: "21".into(),
         items: mcs
             .iter()
-            .map(|mc| Item { minecraft: Some(mc.to_string()), java: Some(21), values: values(&[("fabric_api", "1"), ("fabric_loader", "2")]) })
+            .map(|mc| Item { minecraft: Some(mc.to_string()), java: Some(21), values: values(&[("fabric_api", "1"), ("fabric_loader", "2")]), donor: None, fallback: None })
             .collect(),
         smoke: vec![],
     }

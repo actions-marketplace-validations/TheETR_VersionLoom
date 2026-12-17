@@ -66,7 +66,7 @@ project = "fabric-legacy"
 
 Each build job installs `jdk` (or, with `jdk = "game"`, the Java that Minecraft version needs, at least `jdk_min`) and then `run_jdk`, which becomes `JAVA_HOME` and runs Gradle. That matters because current Fabric Loom only runs on Java 25 while older Minecraft versions compile with 21. setup-java exposes each JDK as `JAVA_HOME_<version>_X64`, so a Gradle toolchain finds the compiling JDK with `-Porg.gradle.java.installations.fromEnv=JAVA_HOME_{{jdk}}_X64`.
 
-A Paper target can also be carried to Minecraft versions older than its API with `[target.labs]`, which rewrites the built jar for them. See [Labs](/labs).
+A Paper target can also be carried to Minecraft versions older than its API with `[target.labs]`, which rewrites the built jar for them, and a Fabric target can be built for one version and carried back to older ones with `[target.labs] from = "..."`. See [Labs](/labs).
 
 Lines that differ between Minecraft versions can stay in one set of sources: `preprocess` names the files whose `//#if MC >= 1.20.5` blocks VersionLoom switches before each build. See [Preprocessor](/preprocess). `[release] changelog` and `[announce.discord]` are on [Release notes and announcements](/announce), and `[smoke]` with its `commands` and `expect` on [Server test](/server-test).
 
@@ -75,6 +75,13 @@ A pull request check can build a few chosen versions without publishing anything
 ```toml
 [ci]
 versions = ["1.14.4", "1.20.5", "26.1"]   # e.g. both sides of every place where your code changes
+```
+
+When a version does not build, VersionLoom checks the jar of the nearest version that did against it and uses that jar when everything it calls is there; when not, it reports what is missing. On by default for Paper and Fabric, see [Adaptive builds](/adapt):
+
+```toml
+[adapt]
+enabled = true   # false: a version that does not build is left out
 ```
 
 `{{...}}` placeholders available in commands and texts: `name`, `version`, `minecraft`, `java` (what that Minecraft version needs), `jdk`, `target`, `fabric_api`, `fabric_loader`, `yarn`, `quilt_loader`, `neoforge`, `forge`, and any variant value. Release texts also get `span`, `range`, `first`, `last`, `list`, `latest`, `tag` and, for a missing jar, `reason`. An unknown placeholder is an error, so a typo never reaches a release page. Version conditions (`when`) look like `>=1.20.5`, `<26.1`, `==1.21` and can be combined: `>=1.14.4 <26.1`.

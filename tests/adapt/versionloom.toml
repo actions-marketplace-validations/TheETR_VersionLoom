@@ -1,0 +1,40 @@
+# VersionLoom's self-test for [adapt]: two small Paper plugins built with javac (no Gradle) for
+# Minecraft 1.21.3 and 1.21.4, whose build breaks on 1.21.4 on purpose. "paper" only uses what
+# 1.21.4 has, so 1.21.4 takes the 1.21.3 jar and is started on a real Paper 1.21.4 server.
+# "drifting" calls a method no Paper has, so 1.21.4 stays failed with an API break warning.
+# Nothing is released from it: the self-test runs `check --ci` and `build --all`.
+
+name = "VersionLoomAdapt"
+
+[version]
+value = "0.1.0"
+
+[minecraft]
+minimum = "1.21.3"
+maximum = "1.21.4"
+
+[ci]
+versions = ["1.21.3", "1.21.4"]
+newest = false
+
+[[target]]
+id = "paper"
+platform = "paper"
+build = "per-version"
+jdk = 21
+command = "./build.sh $JAVA_HOME_{{jdk}}_X64 {{minecraft}} paper"
+artifact = "out/paper/*.jar"
+
+[[target]]
+id = "drifting"
+platform = "paper"
+build = "per-version"
+jdk = 21
+command = "./build.sh $JAVA_HOME_{{jdk}}_X64 {{minecraft}} drifting"
+artifact = "out/drifting/*.jar"
+
+# eula = true accepts the Minecraft EULA (https://aka.ms/MinecraftEULA) for these test servers.
+[smoke]
+eula = true
+targets = ["paper"]
+expect = ["VersionLoom adapt fixture works"]

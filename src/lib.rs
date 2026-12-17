@@ -2,10 +2,12 @@
 
 //! VersionLoom: one GitHub release per group of Minecraft versions that share the same build.
 
+pub mod adapt;
 pub mod announce;
 pub mod build;
 pub mod classfile;
 pub mod cli;
+pub mod compat;
 pub mod config;
 pub mod error;
 pub mod github;
@@ -13,6 +15,7 @@ pub mod group;
 pub mod init;
 pub mod jars;
 pub mod labs;
+pub mod labs_fabric;
 pub mod model;
 pub mod notes;
 pub mod plan;

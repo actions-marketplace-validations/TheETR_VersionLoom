@@ -53,7 +53,7 @@ pub fn assets(release: &Value) -> Vec<Value> {
     release["assets"].as_array().cloned().unwrap_or_default()
 }
 
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -204,7 +204,12 @@ impl Repo for GitHub {
 
     fn put_file(&mut self, path: &str, content: &[u8], sha: &str, message: &str) -> Result<()> {
         let path = path.split('/').map(encode).collect::<Vec<_>>().join("/");
-        self.call("PUT", &format!("contents/{path}"), Some(json!({"message": message, "content": base64_encode(content), "sha": sha}))).map(|_| ())
+        let mut body = json!({"message": message, "content": base64_encode(content)});
+        // A new file has no sha yet.
+        if !sha.is_empty() {
+            body["sha"] = json!(sha);
+        }
+        self.call("PUT", &format!("contents/{path}"), Some(body)).map(|_| ())
     }
 }
 

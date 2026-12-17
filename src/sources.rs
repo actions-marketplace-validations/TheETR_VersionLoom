@@ -12,7 +12,7 @@ use crate::platforms::{self, Catalog, Release};
 use crate::{fail, time, Error, Result};
 
 pub const USER_AGENT: &str = concat!("VersionLoom/", env!("CARGO_PKG_VERSION"), " (+https://github.com/TheETR/VersionLoom)");
-const MOJANG_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+pub const MOJANG_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const PAPER_PROJECT: &str = "https://fill.papermc.io/v3/projects/paper";
 const FOLIA_PROJECT: &str = "https://fill.papermc.io/v3/projects/folia";
 const YARN: &str = "https://meta.fabricmc.net/v2/versions/yarn";

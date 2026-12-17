@@ -71,7 +71,7 @@ pub fn folder_listing(platform: &str, dir: &Path) -> Vec<String> {
 }
 
 /// How many jars a jar carries inside (Fabric's META-INF/jars).
-fn nested_jars(data: &[u8]) -> usize {
+pub(crate) fn nested_jars(data: &[u8]) -> usize {
     zip::ZipArchive::new(std::io::Cursor::new(data))
         .map(|z| z.file_names().filter(|n| n.starts_with("META-INF/jars/") && n.ends_with(".jar")).count())
         .unwrap_or(0)
@@ -863,6 +863,27 @@ fn prune(root: &Path, target: &str, outcomes: &[Outcome]) {
     }
 }
 
+/// Note in the build results which versions each jar loaded on, for release notes and the compatibility
+/// card ("tested" value).
+pub fn record(results: &mut [BuildResult], outcomes: &[Outcome]) -> Vec<usize> {
+    let mut changed = Vec::new();
+    for (i, result) in results.iter_mut().enumerate() {
+        if result.status != "built" {
+            continue;
+        }
+        let passed: Vec<&str> = outcomes
+            .iter()
+            .filter(|o| o.passed && o.target == result.target && (result.minecraft.is_none() || result.minecraft.as_deref() == Some(o.minecraft.as_str())))
+            .map(|o| o.minecraft.as_str())
+            .collect();
+        if !passed.is_empty() {
+            crate::model::add_tested(&mut result.values, &passed);
+            changed.push(i);
+        }
+    }
+    changed
+}
+
 /// Write failed tests into the build results, so the jar is not released for them ([smoke] block).
 pub fn apply(results: &mut [BuildResult], outcomes: &[Outcome]) -> Vec<usize> {
     let mut changed = Vec::new();
@@ -934,12 +955,14 @@ pub fn after_build(
     for line in summary_lines(&batch.target, &outcomes) {
         summary(&line);
     }
+    let mut changed: std::collections::BTreeSet<usize> = record(results, &outcomes).into_iter().collect();
     if smoke.block {
-        for i in apply(results, &outcomes) {
-            let r = &results[i];
-            let label = r.minecraft.clone().unwrap_or_else(|| "all".into());
-            std::fs::write(out.join(format!("{}-{label}.result.json", r.target)), serde_json::to_string_pretty(r)?)?;
-        }
+        changed.extend(apply(results, &outcomes));
+    }
+    for i in changed {
+        let r = &results[i];
+        let label = r.minecraft.clone().unwrap_or_else(|| "all".into());
+        std::fs::write(out.join(format!("{}-{label}.result.json", r.target)), serde_json::to_string_pretty(r)?)?;
     }
     Ok(outcomes)
 }

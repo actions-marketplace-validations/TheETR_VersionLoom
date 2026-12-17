@@ -3,3 +3,5 @@ build/
 **/build/
 *.class
 /target/
+tests/labs-fabric/out/
+tests/adapt/out/

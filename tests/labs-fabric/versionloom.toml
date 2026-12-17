@@ -1,0 +1,34 @@
+# VersionLoom's self-test for Fabric Labs: a small Fabric mod built for Minecraft 1.21.1 (with javac,
+# no Gradle), with a mixin and a call that older versions lack. [target.labs] carries the 1.21.1 jar
+# back to 1.20.1 and 1.18.2, and every jar is started on a real Fabric server of its version.
+# Nothing is released from it: the self-test runs `check --ci` and `build --all`.
+
+name = "VersionLoomFabricLabs"
+
+[version]
+value = "0.1.0"
+
+[minecraft]
+minimum = "1.18.2"
+
+[ci]
+versions = ["1.18.2", "1.20.1", "1.21.1"]
+newest = false
+
+[[target]]
+id = "fabric"
+platform = "fabric"
+build = "per-version"
+jdk = 21
+command = "./build.sh $JAVA_HOME_{{jdk}}_X64"
+artifact = "out/*.jar"
+patch = "fabric.mod.json"
+minimum = "1.18.2"
+
+[target.labs]
+from = "1.21.1"
+
+# eula = true accepts the Minecraft EULA (https://aka.ms/MinecraftEULA) for these test servers.
+[smoke]
+eula = true
+expect = ["VersionLoom Labs fixture works"]

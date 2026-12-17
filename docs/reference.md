@@ -7,7 +7,7 @@ The workflow `versionloom init` writes calls VersionLoom's reusable workflow, wh
 ```yaml
 jobs:
   release:
-    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3
     secrets: inherit
     # with:
     #   config: versionloom.toml
@@ -72,10 +72,12 @@ The same binary runs locally. Install it as [Getting started](getting-started#_1
 | `versionloom build --all --plan … [--strict]` | Builds every batch of a plan in one go; `--strict` fails if any version failed. |
 | `versionloom publish --plan … --results … [--dry-run]` | Creates and updates releases from the results. |
 | `versionloom upload [--dry-run] [--all]` | Sends new jars to the stores in `[upload]`; `--all` includes older plugin versions. |
-| `versionloom table [--dry-run]` | Updates the compatibility table in the README. |
+| `versionloom table [--dry-run]` | Updates the compatibility table in the README, and the loom card and badge when `[table]` names them. See [Compatibility card and table](/compatibility-table). |
 | `versionloom legacy [--apply] [--before DATE]` | Labels releases from before VersionLoom. |
 | `versionloom stores [--strict]` | Checks the tokens in `MODRINTH_TOKEN`, `CURSEFORGE_TOKEN` and `HANGAR_TOKEN`: whose they are and whether they reach the projects in `[upload]`. Reads only. |
 | `versionloom labs --jar … [--check 1.8.8,1.12.2] [--api paper\|spigot] [--shims DIR] [--out …] [--strict]` | Rewrites a Paper plugin jar to run on older Minecraft versions and writes its report. See [Labs](/labs). |
+| `versionloom labs --platform fabric --jar … --minecraft 1.20.1 [--fabric-api …] [--java 17] [--out …] [--strict]` | Carries a Fabric mod jar to an older Minecraft version and writes its report. See [Labs](/labs#fabric-mods). |
+| `versionloom breaks --jar … --minecraft 1.21.5 [--platform paper\|fabric] [--fabric-api …] [--java 21] [--report …]` | API break warnings: lists what the jar uses that this Minecraft version does not have, and exits with 1 when something is missing. See [Adaptive builds](/adapt#for-any-jar-versionloom-breaks). |
 | `versionloom modrinth [--all]` | Prints Modrinth-ready metadata of the releases. |
 | `versionloom validate` | Reads `versionloom.toml` and reports problems, including unreadable `//#if` blocks. |
 | `versionloom preprocess --minecraft 1.20.4 [--target ID\|--paths a,b] [--platform P] [--java N] [--out DIR]` | Applies the `//#if` blocks for one Minecraft version: checks them, or with `--out` writes the files for that version into a folder. See [Preprocessor](/preprocess). |

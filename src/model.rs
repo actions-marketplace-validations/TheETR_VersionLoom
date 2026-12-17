@@ -89,7 +89,7 @@ pub fn string_map(v: &Value) -> Values {
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReleaseInfo {
     pub name: String,
     pub plugin_version: String,
@@ -256,4 +256,42 @@ pub fn extract(body: Option<&str>) -> Option<ReleaseInfo> {
 pub fn same_text(a: Option<&str>, b: Option<&str>) -> bool {
     let clean = |t: Option<&str>| t.unwrap_or("").replace("\r\n", "\n").trim().to_string();
     clean(a) == clean(b)
+}
+
+/// The value that lists the Minecraft versions a jar was started on in a server test and loaded.
+pub const TESTED: &str = "tested";
+
+/// The versions in a state's "tested" value.
+pub fn tested(values: &Values) -> Vec<String> {
+    values.get(TESTED).map(|t| t.split(',').map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect()).unwrap_or_default()
+}
+
+/// Add versions to the "tested" value, keeping it sorted and without repeats.
+pub fn add_tested<S: AsRef<str>>(values: &mut Values, more: &[S]) {
+    let mut all = tested(values);
+    all.extend(more.iter().map(|v| v.as_ref().to_string()));
+    let mut all = versions::sort(&all);
+    all.dedup();
+    if !all.is_empty() {
+        values.insert(TESTED.into(), all.join(","));
+    }
+}
+
+/// The versions in a state's "adapted" value, each with the version whose jar it uses.
+pub fn adapted(values: &Values) -> Vec<(String, String)> {
+    values
+        .get(crate::adapt::ADAPTED)
+        .map(|t| t.split(';').filter_map(|p| p.trim().split_once(" from ").map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))).collect())
+        .unwrap_or_default()
+}
+
+/// Add to the "adapted" value, sorted by version and without repeats.
+pub fn add_adapted(values: &mut Values, more: &[(String, String)]) {
+    let mut all = adapted(values);
+    all.extend(more.iter().cloned());
+    all.sort_by(|a, b| versions::cmp(&a.0, &b.0));
+    all.dedup_by(|a, b| a.0 == b.0);
+    if !all.is_empty() {
+        values.insert(crate::adapt::ADAPTED.into(), all.iter().map(|(a, b)| format!("{a} from {b}")).collect::<Vec<_>>().join("; "));
+    }
 }

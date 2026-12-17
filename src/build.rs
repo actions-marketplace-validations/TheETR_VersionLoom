@@ -2,6 +2,7 @@
 
 //! Running one build job: every item of a batch, one after another, each recorded on its own.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -24,7 +25,51 @@ pub fn run_shell(command: &str, cwd: &Path) -> i32 {
         .unwrap_or(127)
 }
 
-fn build_one(config: &Config, batch: &Batch, item: &Item, version: &str, out: &Path, runner: Runner, log: &mut dyn FnMut(&str)) -> Result<(String, String, Option<String>)> {
+fn build_one(
+    config: &Config,
+    batch: &Batch,
+    item: &Item,
+    version: &str,
+    out: &Path,
+    runner: Runner,
+    log: &mut dyn FnMut(&str),
+    donors: &mut HashMap<String, Vec<u8>>,
+) -> Result<(String, String, Option<String>)> {
+    let target = config.target(&batch.target);
+    let label = item.minecraft.clone().unwrap_or_else(|| "all".into());
+    let name = format!("{}-{label}.jar", target.id);
+    let dest = out.join(&name);
+    // Fabric Labs: a carried version is built as its donor (labs.from), once per job.
+    let source = item.donor.as_deref().unwrap_or(item);
+    let reused = match (&item.donor, &source.minecraft) {
+        (Some(_), Some(from)) => donors.get(from).cloned(),
+        _ => None,
+    };
+    match reused {
+        Some(data) => {
+            log(&format!("{} {label}: built from the {} jar made earlier in this job", target.id, source.minecraft.as_deref().unwrap_or("")));
+            std::fs::write(&dest, data)?;
+        }
+        None => {
+            let built = compile(config, batch, source, version, runner, log)?;
+            std::fs::copy(&built, &dest)?;
+            if let (Some(_), Some(from)) = (&item.donor, &source.minecraft) {
+                donors.insert(from.clone(), std::fs::read(&dest)?);
+            }
+        }
+    }
+    let stem = format!("{}-{label}", target.id);
+    let labs = match (&target.labs, &item.donor) {
+        (Some(labs), Some(_)) => Some(carry_fabric(labs, item, &dest, out, &stem, log)?),
+        (Some(labs), None) if labs.from.is_empty() => Some(apply_labs(config, labs, &dest, out, &stem, log)?),
+        _ => None,
+    };
+    let fingerprint = jars::fingerprint(&std::fs::read(&dest)?, &target.fingerprint_ignore)?;
+    Ok((name, fingerprint, labs))
+}
+
+/// Run the build command for one item and find the jar it made.
+fn compile(config: &Config, batch: &Batch, item: &Item, version: &str, runner: Runner, log: &mut dyn FnMut(&str)) -> Result<std::path::PathBuf> {
     let target = config.target(&batch.target);
     let mut values: Values = Values::new();
     values.insert("name".into(), config.name.clone());
@@ -67,17 +112,7 @@ fn build_one(config: &Config, batch: &Batch, item: &Item, version: &str, out: &P
     found.sort();
     match found.len() {
         0 => Err(fail!("the build succeeded but nothing matches {pattern}")),
-        1 => {
-            let name = format!("{}-{label}.jar", target.id);
-            let dest = out.join(&name);
-            std::fs::copy(&found[0], &dest)?;
-            let labs = match &target.labs {
-                Some(labs) => Some(apply_labs(config, labs, &dest, out, &format!("{}-{label}", target.id), log)?),
-                None => None,
-            };
-            let fingerprint = jars::fingerprint(&std::fs::read(&dest)?, &target.fingerprint_ignore)?;
-            Ok((name, fingerprint, labs))
-        }
+        1 => Ok(found.remove(0)),
         n => Err(fail!("{n} files match {pattern}; make the artifact pattern or exclude list stricter")),
     }
 }
@@ -99,6 +134,7 @@ pub fn run_batch(
     summary(&format!("| {}: Minecraft | Result | Time | Fingerprint or reason |", batch.target));
     summary("|:--|:--|--:|:--|");
     let mut results = Vec::new();
+    let mut donors = HashMap::new();
     for item in &batch.items {
         let label = item.minecraft.clone().unwrap_or_else(|| "all".into());
         let mut values = item.values.clone();
@@ -117,7 +153,7 @@ pub fn run_batch(
             seconds: 0,
         };
         // A bad template or a broken jar is this item's failure, not the job's.
-        match build_one(config, batch, item, version, out, &mut *runner, &mut *log) {
+        match build_one(config, batch, item, version, out, &mut *runner, &mut *log, &mut donors) {
             Ok((jar, fingerprint, labs)) => {
                 result.status = "built".into();
                 result.jar = Some(jar);
@@ -140,6 +176,9 @@ pub fn run_batch(
         };
         summary(&format!("| {label} | {} | {} s | {detail} |", result.status, result.seconds));
         results.push(result);
+    }
+    if config.adapt {
+        crate::adapt::adapt_failed(config, batch, out, &mut results, &mut crate::adapt::Live, &mut *log, &mut *summary)?;
     }
     Ok(results)
 }
@@ -168,4 +207,31 @@ fn apply_labs(config: &Config, labs: &crate::config::Labs, jar: &Path, out: &Pat
         return Err(fail!("Labs: {} (strict = true; see {stem}.labs.md)", report.summary()));
     }
     Ok(report.summary())
+}
+
+/// Fabric Labs: carry a jar built for labs.from back to this item's version, in place.
+fn carry_fabric(labs: &crate::config::Labs, item: &Item, jar: &Path, out: &Path, stem: &str, log: &mut dyn FnMut(&str)) -> Result<String> {
+    let minecraft = item.minecraft.clone().ok_or_else(|| fail!("Fabric Labs needs a Minecraft version"))?;
+    let java = item.java.ok_or_else(|| fail!("Fabric Labs needs the Java that Minecraft {minecraft} runs"))?;
+    let settings = crate::labs_fabric::Settings {
+        minecraft,
+        fabric_api: item.values.get("fabric_api").filter(|v| !v.is_empty()).cloned(),
+        java,
+    };
+    let data = std::fs::read(jar)?;
+    let name = jar.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let lines = std::cell::RefCell::new(Vec::new());
+    let result = crate::labs_fabric::run(&data, &name, &settings, &|k| std::env::var(k).ok(), &|line| lines.borrow_mut().push(line.to_string()));
+    for line in lines.into_inner() {
+        log(&line);
+    }
+    let (rewritten, report) = result?;
+    std::fs::write(jar, rewritten)?;
+    std::fs::write(out.join(format!("{stem}.labs.md")), report.markdown())?;
+    let from = item.donor.as_ref().and_then(|d| d.minecraft.clone()).unwrap_or_default();
+    log(&format!("labs: carried from {from}: {}", report.summary()));
+    if labs.strict && !report.clean() {
+        return Err(fail!("Labs: {} (strict = true; see {stem}.labs.md)", report.summary()));
+    }
+    Ok(format!("from {from}, {}", report.summary()))
 }

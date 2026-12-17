@@ -295,6 +295,8 @@ fn table_lists_every_version_newest_first() {
          | 1.21.1 | ✓ | ✓ | [v1.1.0-mc1.21](https://github.com/TheETR/Example/releases/tag/v1.1.0-mc1.21) |\n\
          | 1.21 | ✓ | ✓ | [v1.1.0-mc1.21](https://github.com/TheETR/Example/releases/tag/v1.1.0-mc1.21) |\n\
          \n\
+         <sub>✅ loaded on a real server in a test · ✓ built</sub>\n\
+         \n\
          <sub>Kept up to date by [VersionLoom](https://github.com/TheETR/VersionLoom).</sub>"
     );
     assert!(!table::render(&c, &infos, REPO, "1.1.0", false).contains("VersionLoom"));
@@ -323,4 +325,16 @@ fn readme_is_committed_through_the_repository() {
     assert_eq!(gh.log, ["commit README.md Update the Minecraft compatibility table"]);
     assert!(String::from_utf8(gh.files["README.md"].1.clone()).unwrap().contains("| x |"));
     let _: Value = json!(null);
+}
+
+#[test]
+fn table_marks_server_tested_versions_and_shows_the_card() {
+    let mut c = cfg();
+    c.table = Some(versionloom::config::ReadmeTable { file: "docs/README.md".into(), credit: false, card: ".github/compatibility.svg".into(), badge: String::new() });
+    let mut tested = release(&["1.21", "1.21.1"]);
+    tested.targets.get_mut("paper").unwrap().values.insert("tested".into(), "1.21.1".into());
+    let t = table::render(&c, &[tested], REPO, "1.1.0", false);
+    assert!(t.starts_with("![Example on each Minecraft version and loader](../.github/compatibility.svg)\n\n"), "{t}");
+    assert!(t.contains("| 1.21.1 | ✅ | ✓ |"), "{t}");
+    assert!(t.contains("| 1.21 | ✓ | ✓ |"), "{t}");
 }

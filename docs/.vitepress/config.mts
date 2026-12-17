@@ -39,10 +39,11 @@ export default defineConfig({
           { text: 'Platforms', link: '/platforms' },
           { text: 'Server test', link: '/server-test' },
           { text: 'Uploads to stores', link: '/uploads' },
-          { text: 'Compatibility table', link: '/compatibility-table' },
+          { text: 'Compatibility card and table', link: '/compatibility-table' },
           { text: 'Preprocessor', link: '/preprocess' },
           { text: 'Release notes and Discord', link: '/announce' },
           { text: 'Labs: older versions', link: '/labs' },
+          { text: 'Adaptive builds', link: '/adapt' },
         ],
       },
       {

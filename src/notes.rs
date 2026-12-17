@@ -70,16 +70,30 @@ pub fn body(config: &Config, info: &ReleaseInfo, repository: &str, current: &str
     lines.push(String::new());
 
     let mut rows = Vec::new();
+    // A Server test column once any jar of this release was started on a real server.
+    let tested_any = config.targets.iter().any(|t| {
+        let s = info.state(&t.id);
+        s.status == "built" && !crate::model::tested(&s.values).is_empty()
+    });
     for target in &config.targets {
         let state = info.state(&target.id);
         if let (true, Some(asset)) = (state.status == "built", state.asset.as_ref()) {
             let place = if target.install_to.is_empty() { String::new() } else { format!("`{}`", target.install_to) };
-            rows.push(format!("| {} | [{asset}]({base}/{asset}) | {place} |", target.label));
+            if tested_any {
+                rows.push(format!("| {} | [{asset}]({base}/{asset}) | {place} | {} |", target.label, crate::compat::notes_cell(&state, &ordered)));
+            } else {
+                rows.push(format!("| {} | [{asset}]({base}/{asset}) | {place} |", target.label));
+            }
         }
     }
     if !rows.is_empty() {
-        lines.push("| Use it on | Download | Put it in |".into());
-        lines.push("|:--|:--|:--|".into());
+        if tested_any {
+            lines.push("| Use it on | Download | Put it in | Server test |".into());
+            lines.push("|:--|:--|:--|:--|".into());
+        } else {
+            lines.push("| Use it on | Download | Put it in |".into());
+            lines.push("|:--|:--|:--|".into());
+        }
         lines.extend(rows);
         lines.push(String::new());
     }
@@ -112,6 +126,15 @@ pub fn body(config: &Config, info: &ReleaseInfo, repository: &str, current: &str
         };
         if !template.is_empty() {
             lines.push(render(&template, &text_values, &format!("target {} text", target.id))?);
+        }
+        if state.status == "built" {
+            for (minecraft, from) in crate::model::adapted(&state.values) {
+                lines.push(String::new());
+                lines.push(format!(
+                    "{}: the build for Minecraft {minecraft} failed, so {minecraft} uses the jar built for {from}. VersionLoom checked that everything it calls exists in {minecraft}.",
+                    target.label
+                ));
+            }
         }
     }
 

@@ -599,3 +599,45 @@ fn preprocess_paths_stay_inside() {
 fn parse_str_err(text: &str) -> Option<String> {
     versionloom::config::parse_str(text, std::path::Path::new(".")).err().map(|e| e.to_string())
 }
+
+// ---- Fabric Labs
+
+#[test]
+fn fabric_labs_builds_older_versions_from_labs_from() {
+    let c = config_with("[target.labs]\nfrom = \"1.20.5\"").unwrap();
+    let labs = c.target("fabric").labs.clone().unwrap();
+    assert_eq!(labs.from, "1.20.5");
+    assert!(labs.carries("1.20.4") && !labs.carries("1.20.5"));
+    assert!(c.target("fabric").fingerprint_ignore.contains(&"META-INF/versionloom-labs.md".to_string()));
+    let w = plan_in(&c, &all_old(&["1.20.4", "1.20.5", "1.21"]), &[], &[], &mut FakeCatalog::all());
+    let jobs = batches(&c, &w, &mut |v| Ok(java(v))).unwrap();
+    let fabric: Vec<&versionloom::plan::Batch> = jobs.iter().filter(|j| j.target == "fabric").collect();
+    assert_eq!(fabric.len(), 1);
+    assert_eq!(fabric[0].jdk, 21);
+    assert_eq!(fabric[0].java_versions, "25\n21");
+    let old = &fabric[0].items[0];
+    assert_eq!(old.minecraft.as_deref(), Some("1.20.4"));
+    assert_eq!(old.java, Some(17));
+    assert_eq!(old.values["fabric_api"], "0.1+1.20.4");
+    let donor = old.donor.as_ref().unwrap();
+    assert_eq!(donor.minecraft.as_deref(), Some("1.20.5"));
+    assert_eq!(donor.java, Some(21));
+    assert_eq!(donor.values["fabric_api"], "0.1+1.20.5");
+    assert!(fabric[0].items[1].donor.is_none());
+}
+
+#[test]
+fn fabric_labs_waits_when_labs_from_cannot_be_built() {
+    let c = config_with("[target.labs]\nfrom = \"1.20.5\"").unwrap();
+    let mut cat = FakeCatalog::all().fabric(&[("1.20.4", "0.1+1.20.4")]);
+    let w = plan_in(&c, &all_old(&["1.20.4"]), &[], &[], &mut cat);
+    assert!(!w.wants.get("1.20.4").is_some_and(|t| t.contains(&"fabric".to_string())));
+}
+
+#[test]
+fn fabric_labs_settings_are_checked() {
+    let err = |extra: &str| config_with(extra).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(err("[target.labs]\ncheck = [\"1.13\"]").contains("for Paper Labs"));
+    assert!(err("[target.labs]\nstrict = true").contains("needs from"));
+    assert!(err("[target.labs]\nfrom = \"1.14\"").contains("older than labs.from"));
+}

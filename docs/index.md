@@ -21,9 +21,11 @@ hero:
 
 features:
   - title: One line of workflow
-    details: "<code>versionloom init</code> reads your Gradle or Maven project and writes the config and a workflow whose whole job is <code>uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2</code>."
+    details: "<code>versionloom init</code> reads your Gradle or Maven project and writes the config and a workflow whose whole job is <code>uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3</code>."
   - title: Seven platforms
     details: Paper, Folia, Velocity, Fabric, Quilt, NeoForge and Forge, from the oldest Minecraft version you support to the newest release.
+  - title: Bends instead of breaking
+    details: When a new Minecraft version breaks your build, VersionLoom checks the nearest working jar against it call by call and ships it if everything is there. If not, you get an API break warning that names each missing call.
   - title: Tested on a real server
     details: Each new jar is started on a real server for every Minecraft version it is new for. A jar that does not load is held back, with the reason.
   - title: One set of sources

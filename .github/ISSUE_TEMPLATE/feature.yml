@@ -1,0 +1,27 @@
+name: Feature request
+description: An idea that would make VersionLoom more useful.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or the workflow, in your own words. What does it cost you today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you imagine it working, for example a config line or a command.
+  - type: textarea
+    id: other
+    attributes:
+      label: Other ways
+      description: Anything you tried, or another tool that does this.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Helping out
+      options:
+        - label: I would like to open a pull request for this.

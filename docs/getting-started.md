@@ -44,7 +44,7 @@ It reads your Gradle or Maven build and the `plugin.yml`, `paper-plugin.yml`, `v
 ```yaml
 jobs:
   release:
-    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3
     secrets: inherit
 ```
 
@@ -64,19 +64,43 @@ Commit both files and push. Open **Actions → Release → Run workflow** with *
 
 ## Keeping it up to date
 
-`@v2` follows every VersionLoom 2.x release, so fixes and what new Minecraft versions need arrive by themselves. A new major version only comes with a change you have to make, and its release notes say which.
+`@v3` follows every VersionLoom 3.x release, so fixes and what new Minecraft versions need arrive by themselves. A new major version only comes with a change you have to make, and its release notes say which.
 
-### Moving from v1 to v2
+### Moving from v2 to v3
 
-A workflow that calls `@v1` stays on 1.x and never gets v2 by itself. To switch, change the one `uses:` line in `.github/workflows/versionloom.yml` and commit it:
+Change the one `uses:` line in `.github/workflows/versionloom.yml` to `@v3` and commit it:
 
 ```yaml
-    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3
 ```
 
-If your workflow also passes `versionloom-ref: v1`, change it to `v2`, or remove it. A workflow written with `versionloom init --full` calls `TheETR/VersionLoom@v1` in each step: change each one to `@v2`, and for Discord posts add `discord-webhook: ${{ secrets.DISCORD_WEBHOOK_URL }}` to the publish step. `versionloom init --full --force` writes it all anew instead.
+If your workflow passes `versionloom-ref: v2`, change it to `v3`, or remove it. A workflow written with `versionloom init --full` calls `TheETR/VersionLoom@v2` in each step: change each one to `@v3`.
 
-Nothing in `versionloom.toml` has to change, and your releases stay as they are. What v2 adds, all of it optional:
+One thing works differently, and it is why this is a new major version: **a version that does not build is no longer simply left out.** VersionLoom now [adapts](adapt): it checks the jar of the nearest version that did build against the version that failed, and uses it there when everything it calls exists. The release notes say so for each version, and the server test still has to pass. To keep the old behaviour, add this to `versionloom.toml`:
+
+```toml
+[adapt]
+enabled = false
+```
+
+What v3 adds:
+
+- [Adaptive builds](adapt): a broken build falls back to a jar that fits, checked call by call.
+- [API break warnings](adapt#api-break-warnings): when nothing fits, the run says exactly which calls, fields, events and mixins the new Minecraft version no longer has. `versionloom breaks` does the same for any jar.
+
+Coming from v1? The section below lists what v2 added; with v3 you get all of it.
+
+### Moving from v1
+
+A workflow that calls `@v1` stays on 1.x and never gets a newer major version by itself. To switch, change the one `uses:` line in `.github/workflows/versionloom.yml` and commit it:
+
+```yaml
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3
+```
+
+If your workflow also passes `versionloom-ref: v1`, change it to `v3`, or remove it. A workflow written with `versionloom init --full` calls `TheETR/VersionLoom@v1` in each step: change each one to `@v3`, and for Discord posts add `discord-webhook: ${{ secrets.DISCORD_WEBHOOK_URL }}` to the publish step. `versionloom init --full --force` writes it all anew instead.
+
+Your releases stay as they are. What v2 added, all of it optional (and see above for what v3 changes):
 
 - [Preprocessor](preprocess): `//#if MC >= 1.20.5` blocks in your sources, switched for each version before it is built.
 - [Commands and expected text](server-test#commands-and-expected-text) in the server test, to check that your plugin works, not only that it loads.

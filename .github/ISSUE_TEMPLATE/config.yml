@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://theetr.github.io/VersionLoom/
+    about: Setup, configuration, Labs and every command.
+  - name: Report a security problem
+    url: https://github.com/TheETR/VersionLoom/security/advisories/new
+    about: Please report security problems privately, not as an issue.

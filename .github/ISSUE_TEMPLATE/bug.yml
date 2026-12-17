@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in VersionLoom does not work as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a security problem, please use the Security tab instead (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you expect, and what did VersionLoom do instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: VersionLoom version
+      description: From `versionloom --version`, or the tag in your workflow (for example `@v3`).
+      placeholder: 2.5.0
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How it runs
+      options:
+        - Reusable workflow (versionloom.yml)
+        - The action (uses TheETR/VersionLoom)
+        - CLI on my own machine
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - Paper / Spigot
+        - Folia
+        - Velocity
+        - Fabric
+        - Quilt
+        - NeoForge
+        - Forge
+        - Labs
+        - Other
+  - type: textarea
+    id: config
+    attributes:
+      label: versionloom.toml
+      description: Your config, or the part that matters. Remove anything private.
+      render: toml
+  - type: textarea
+    id: log
+    attributes:
+      label: Output
+      description: The `versionloom check` output, or the failing step of the Actions log. A link to a public run is fine too.
+      render: text
+  - type: input
+    id: repo
+    attributes:
+      label: Repository
+      description: A public repository that shows the problem, if there is one.

@@ -31,5 +31,5 @@ jobs:
   release:
     # The template repository itself releases nothing; a repository made from it does.
     if: github.repository != 'TheETR/VersionLoom-Template'
-    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3
     secrets: inherit

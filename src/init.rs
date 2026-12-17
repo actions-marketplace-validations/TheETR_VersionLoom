@@ -459,7 +459,7 @@ pub fn config_text(project: &Project) -> String {
 /// The thin workflow that calls VersionLoom's reusable workflow.
 pub fn caller_workflow(uses: &str, config_file: &str) -> String {
     let with = if config_file == crate::config::DEFAULT_FILE { String::new() } else { format!("    with:\n      config: {config_file}\n") };
-    CALLER.replace("TheETR/VersionLoom/.github/workflows/versionloom.yml@v2", uses).replace("WITH\n", &with)
+    CALLER.replace("TheETR/VersionLoom/.github/workflows/versionloom.yml@v3", uses).replace("WITH\n", &with)
 }
 
 pub const CALLER: &str = r#"name: Release
@@ -493,7 +493,7 @@ concurrency:
 
 jobs:
   release:
-    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
+    uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3
     secrets: inherit
 WITH
 "#;

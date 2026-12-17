@@ -65,10 +65,10 @@ fn init_finds_a_paper_plugin_and_a_fabric_mod() {
     assert!(text.contains("# [smoke]"));
 
     // Files are written once; a second run needs --force.
-    let written = init::run(&dir, "TheETR/VersionLoom/.github/workflows/versionloom.yml@v2", false, false, None).unwrap();
+    let written = init::run(&dir, "TheETR/VersionLoom/.github/workflows/versionloom.yml@v3", false, false, None).unwrap();
     assert_eq!(written, vec!["versionloom.toml", ".github/workflows/versionloom.yml"]);
     let workflow = std::fs::read_to_string(dir.join(".github/workflows/versionloom.yml")).unwrap();
-    assert!(workflow.contains("uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2\n    secrets: inherit"));
+    assert!(workflow.contains("uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3\n    secrets: inherit"));
     assert!(init::run(&dir, "x", false, false, None).unwrap_err().to_string().contains("--force"));
     assert!(init::run(&dir, "x", true, false, None).is_ok());
     let _ = std::fs::remove_dir_all(&dir);

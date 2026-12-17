@@ -37,7 +37,7 @@ pub struct ClassInfo {
 }
 
 impl ClassInfo {
-    fn of(c: &ClassFile) -> ClassInfo {
+    pub fn of(c: &ClassFile) -> ClassInfo {
         ClassInfo {
             access: c.access,
             super_name: c.super_name(),
@@ -57,6 +57,9 @@ pub struct Index {
     /// The Java runtime's own classes (rt.jar of Java 8), shared by every version
     pub jdk: Option<std::sync::Arc<HashMap<String, ClassInfo>>>,
     pub has_jdk: bool,
+    /// When not empty, only classes in these packages (and Java's own) are judged; a class elsewhere
+    /// that the index does not have counts as there (a library the index does not cover)
+    pub checked: Vec<String>,
 }
 
 /// Classes of the Java platform. Without the runtime library they are taken to exist.
@@ -102,6 +105,14 @@ impl Index {
         self.jdk = Some(jdk);
         self.has_jdk = true;
     }
+
+    /// Is a class outside what this index covers?
+    pub fn uncovered(&self, name: &str) -> bool {
+        if is_jdk(name) {
+            return !self.has_jdk;
+        }
+        !self.checked.is_empty() && !self.checked.iter().any(|p| name.starts_with(p.as_str()))
+    }
 }
 
 /// Is something there on one version, as far as the index can tell?
@@ -120,6 +131,10 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    pub fn get_info(&self, name: &str) -> Option<&ClassInfo> {
+        self.get(name)
+    }
+
     fn get(&self, name: &str) -> Option<&ClassInfo> {
         self.own.get(name).or_else(|| self.index.classes.get(name)).or_else(|| self.index.jdk.as_ref().and_then(|j| j.get(name)))
     }
@@ -127,7 +142,7 @@ impl<'a> View<'a> {
     pub fn class(&self, name: &str) -> Lookup {
         if name.starts_with('[') || self.get(name).is_some() {
             Lookup::Found
-        } else if is_jdk(name) && !self.index.has_jdk {
+        } else if self.index.uncovered(name) {
             Lookup::Unknown
         } else {
             Lookup::Missing
@@ -171,7 +186,7 @@ impl<'a> View<'a> {
                     if i == 0 || is_object_member(r) {
                         unknown = true;
                     }
-                } else if i > 0 {
+                } else if i > 0 || self.index.uncovered(n) {
                     unknown = true;
                 }
                 continue;
@@ -532,7 +547,7 @@ impl Report {
             out.push_str(&format!("\n> {note}\n"));
         }
         let sections = [
-            (Outcome::TurnedOff, "Turned off", "These event handlers are taken out because their event does not exist yet. The feature they belong to does not work on these versions."),
+            (Outcome::TurnedOff, "Turned off", "These event handlers or mixins are taken out because what they hook into does not exist yet. The feature they belong to does not work on these versions."),
             (Outcome::Unresolved, "Not resolved", "Missing on the versions shown. Each one fails only if that code runs, so a call behind a version check is fine."),
             (Outcome::ByName, "Looked up by name", "Missing enum constants, read by name when used: null on versions where the name is different."),
             (Outcome::Shimmed, "Redirected to a shim", "Calls that go to a bundled method doing the same job with the old API."),
@@ -573,6 +588,12 @@ pub struct Options<'a> {
     /// Package the shims and generated classes are moved to, with a trailing slash
     pub base: String,
     pub jar_name: String,
+    /// Missing enum constants are looked up by name (Bukkit's enums keep their names; obfuscated ones do not)
+    pub enum_by_name: bool,
+    /// Classes left out of the check (mixins that are turned off)
+    pub skip: HashSet<String>,
+    /// Lower class files newer than this Java to it, instead of only reporting them
+    pub lower_to: Option<u32>,
 }
 
 const LISTENER: &str = "org/bukkit/event/Listener";
@@ -624,17 +645,36 @@ pub fn backport(jar: &[u8], options: &Options) -> Result<(Vec<u8>, Report)> {
     if options.indexes.iter().any(|i| !i.has_jdk) {
         report.notes.push("The Java 8 runtime library was not found, so calls into Java's own classes were not checked.".into());
     }
-    for (name, c) in &classes {
-        if java_of_major(c.major) > options.java {
-            report.too_new.push(format!("{} (Java {})", classfile::dotted(name), java_of_major(c.major)));
+    let mut lowered: BTreeSet<String> = BTreeSet::new();
+    for (name, c) in classes.iter_mut() {
+        let java = java_of_major(c.major);
+        if java <= options.java {
+            continue;
         }
+        // Lowering the class file version is safe when the code uses nothing the older Java lacks, which
+        // the check below reports. Before Java 11, private access between nested classes needs bridges
+        // that newer compilers no longer write.
+        let nest = c.attribute(&c.attributes, "NestHost").is_some() || c.attribute(&c.attributes, "NestMembers").is_some();
+        match options.lower_to {
+            Some(to) if !(to < 11 && nest) => {
+                c.major = 44 + to as u16;
+                c.minor = 0;
+                lowered.insert(name.clone());
+            }
+            _ => report.too_new.push(format!("{} (Java {java})", classfile::dotted(name))),
+        }
+    }
+    if !lowered.is_empty() {
+        report.notes.push(format!("{} class files were marked for Java {} instead of the newer Java they were built for.", lowered.len(), options.java));
     }
 
     // What is missing where.
     let views: Vec<View> = options.indexes.iter().map(|index| View { index, own: &own }).collect();
     let mut all_uses: Vec<Use> = Vec::new();
-    for c in classes.values() {
-        all_uses.extend(uses(c)?);
+    for (name, c) in &classes {
+        if !options.skip.contains(name) {
+            all_uses.extend(uses(c)?);
+        }
     }
     let missing_on = |target: &Ref| -> Missing {
         let mut versions = BTreeSet::new();
@@ -763,7 +803,7 @@ pub fn backport(jar: &[u8], options: &Options) -> Result<(Vec<u8>, Report)> {
                     patches.push(Patch { class: u.class.clone(), site: u.site.clone(), shim });
                     add(&mut report, Outcome::Shimmed, what.clone(), where_.clone(), versions.clone());
                     handled = true;
-                } else if let Site::Code { opcode: classfile::GETSTATIC, .. } = u.site {
+                } else if let (Site::Code { opcode: classfile::GETSTATIC, .. }, true) = (&u.site, options.enum_by_name) {
                     let enum_owner = views.iter().any(|v| v.get(&r.owner).is_some_and(|i| i.access & classfile::ACC_ENUM != 0));
                     if enum_owner && r.desc == format!("L{};", r.owner) {
                         enum_constants.insert((r.owner.clone(), r.name.clone()));
@@ -784,8 +824,38 @@ pub fn backport(jar: &[u8], options: &Options) -> Result<(Vec<u8>, Report)> {
         }
     }
 
+    // Uses that could not be judged because a type they go through is not in the API index. Saying so
+    // keeps "nothing missing" honest.
+    let mut unjudged = 0usize;
+    let mut gaps: BTreeSet<String> = BTreeSet::new();
+    let mut counted: HashSet<String> = HashSet::new();
+    for u in &all_uses {
+        let Ref::Member(m) = &u.target else { continue };
+        for v in &views {
+            if v.class(&m.owner) != Lookup::Found || v.member(m) != Lookup::Unknown {
+                continue;
+            }
+            if counted.insert(u.target.to_string()) {
+                unjudged += 1;
+            }
+            for (i, n) in v.supertypes(&m.owner).iter().enumerate() {
+                if i > 0 && v.get(n).is_none() && !is_jdk(n) {
+                    gaps.insert(classfile::dotted(n));
+                }
+            }
+        }
+    }
+    if unjudged > 0 && !gaps.is_empty() {
+        let names: Vec<String> = gaps.iter().take(5).cloned().collect();
+        let more = if gaps.len() > 5 { format!(" and {} more", gaps.len() - 5) } else { String::new() };
+        report.notes.push(format!(
+            "{unjudged} calls could not be checked because these types they inherit from are not in the API: {}{more}.",
+            names.join(", ")
+        ));
+    }
+
     // Patch the classes.
-    let mut changed: BTreeSet<String> = BTreeSet::new();
+    let mut changed: BTreeSet<String> = lowered;
     for p in &patches {
         let c = classes.get_mut(&p.class).unwrap();
         let owner = p.shim.0.replacen(SHIM_PACKAGE, &base, 1);
@@ -1004,11 +1074,11 @@ pub fn pom_dependencies(pom: &str) -> Vec<(String, String, String)> {
     out
 }
 
-fn labs_cache() -> PathBuf {
+pub(crate) fn labs_cache() -> PathBuf {
     crate::smoke::cache_root().join("labs")
 }
 
-fn fetch_cached(url: &str, dest: &Path) -> Result<PathBuf> {
+pub(crate) fn fetch_cached(url: &str, dest: &Path) -> Result<PathBuf> {
     if dest.is_file() {
         return Ok(dest.to_path_buf());
     }
@@ -1130,7 +1200,7 @@ pub fn run(jar: &[u8], jar_name: &str, settings: &Settings, env: &dyn Fn(&str) -
     }
     let jdk = match java8_runtime(env) {
         Some(rt) if settings.java <= 8 => Some(std::sync::Arc::new(index_jar(&rt)?)),
-        _ => None,
+        _ => jdk_release_index(settings.java, env).map(std::sync::Arc::new),
     };
     let mut indexes = Vec::new();
     for (label, jars) in &apis {
@@ -1147,7 +1217,7 @@ pub fn run(jar: &[u8], jar_name: &str, settings: &Settings, env: &dyn Fn(&str) -
     let shims = build_shims(settings.shims.as_deref(), &apis[0].1, settings.java, &javac, say)?;
     say(&format!("labs: {} shim methods ready", shims.len()));
     let classes = jar_classes(jar)?;
-    let options = Options { indexes: &indexes, shims: &shims, java: settings.java, base: base_package(jar, &classes), jar_name: jar_name.into() };
+    let options = Options { indexes: &indexes, shims: &shims, java: settings.java, base: base_package(jar, &classes), jar_name: jar_name.into(), enum_by_name: true, skip: HashSet::new(), lower_to: None };
     backport(jar, &options)
 }
 
@@ -1346,4 +1416,63 @@ mod tests {
         assert!(utf8.contains(&"(La/b/labs/Util;)V".to_string()));
         assert!(!utf8.iter().any(|s| s.contains("versionloom/shims")));
     }
+}
+
+/// The letter ct.sym uses for a Java release: 8, 9, then A for 10, B for 11 and so on.
+fn ct_sym_key(release: u32) -> Option<char> {
+    match release {
+        8 | 9 => char::from_digit(release, 10),
+        10..=35 => Some((b'A' + (release - 10) as u8) as char),
+        _ => None,
+    }
+}
+
+/// The JDKs setup-java and the environment point to, newest first.
+pub fn jdk_homes(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let mut keys = vec!["VERSIONLOOM_JDK_HOME".to_string(), "JAVA_HOME".to_string()];
+    for v in (8..=30).rev() {
+        keys.push(format!("JAVA_HOME_{v}_X64"));
+        keys.push(format!("JAVA_HOME_{v}_ARM64"));
+    }
+    let mut out: Vec<PathBuf> = Vec::new();
+    for k in keys {
+        if let Some(h) = env(&k).filter(|h| !h.is_empty()) {
+            let p = PathBuf::from(h);
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Java's own classes as one release had them, read from a newer JDK's lib/ct.sym (what javac
+/// --release reads). None when no JDK at hand is newer than that release.
+pub fn jdk_release_index(release: u32, env: &dyn Fn(&str) -> Option<String>) -> Option<HashMap<String, ClassInfo>> {
+    let key = ct_sym_key(release)?;
+    for home in jdk_homes(env) {
+        let Ok(data) = std::fs::read(home.join("lib/ct.sym")) else { continue };
+        let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(data)) else { continue };
+        let mut classes = HashMap::new();
+        for i in 0..archive.len() {
+            let Ok(mut file) = archive.by_index(i) else { continue };
+            let name = file.name().to_string();
+            let mut parts = name.splitn(3, '/');
+            let (Some(keys), Some(_module), Some(path)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            if !keys.contains(key) || !path.ends_with(".sig") {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            if file.read_to_end(&mut bytes).is_err() {
+                continue;
+            }
+            if let Ok(c) = ClassFile::parse(&bytes) {
+                classes.insert(c.name(), ClassInfo::of(&c));
+            }
+        }
+        if classes.contains_key("java/lang/Object") {
+            return Some(classes);
+        }
+    }
+    None
 }

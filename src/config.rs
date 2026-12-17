@@ -140,6 +140,9 @@ pub struct Target {
     pub smoke_expect: Option<Vec<String>>,
 }
 
+/// The JDK whose ct.sym gives Fabric Labs Java's classes as older releases had them.
+pub const FABRIC_LABS_JDK: u32 = 25;
+
 /// [target.labs]: check the jar against older server APIs and rewrite what they lack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Labs {
@@ -153,6 +156,24 @@ pub struct Labs {
     pub java: u32,
     /// Fail the build when something is not resolved
     pub strict: bool,
+    /// Fabric: older versions are built from this version's jar and carried back (empty for Paper)
+    pub from: String,
+}
+
+impl Labs {
+    /// Fabric Labs: versions below `from` are carried from its jar.
+    pub fn carries(&self, minecraft: &str) -> bool {
+        !self.from.is_empty() && versions::key(minecraft) < versions::key(&self.from)
+    }
+
+    /// The versions a Labs jar was made to run on: carried ones for Fabric, up to the newest checked
+    /// version for Paper.
+    pub fn covers(&self, minecraft: &str) -> bool {
+        if !self.from.is_empty() {
+            return self.carries(minecraft);
+        }
+        self.check.iter().any(|c| versions::key(minecraft) <= versions::key(c))
+    }
 }
 
 impl Target {
@@ -190,9 +211,11 @@ impl Target {
     pub fn java_versions(&self, jdk: u32) -> String {
         let mut text = if self.run_jdk != 0 && self.run_jdk != jdk { format!("{jdk}\n{}", self.run_jdk) } else { jdk.to_string() };
         // Labs reads the old Java's runtime library to check calls into Java itself.
+        // Fabric Labs reads Java's classes as the old versions have them from a newer JDK's ct.sym.
         if let Some(labs) = &self.labs {
-            if !text.lines().any(|l| l == labs.java.to_string()) {
-                text = format!("{}\n{text}", labs.java);
+            let needed = if labs.from.is_empty() { labs.java } else { FABRIC_LABS_JDK };
+            if !text.lines().any(|l| l == needed.to_string()) {
+                text = format!("{needed}\n{text}");
             }
         }
         text
@@ -324,6 +347,10 @@ pub struct ReadmeTable {
     pub file: String,
     /// Add a short line saying the table is kept up to date by VersionLoom
     pub credit: bool,
+    /// Where the loom card (an SVG of every version and loader) is kept, shown above the table
+    pub card: String,
+    /// Where the badge SVG is kept
+    pub badge: String,
 }
 
 #[derive(Debug, Clone)]
@@ -356,6 +383,8 @@ pub struct Config {
     pub smoke: Option<Smoke>,
     /// [announce.discord]: a message to a Discord channel when new releases come out
     pub discord: Option<Discord>,
+    /// [adapt]: when a version does not build, try the jar of a neighbouring version that fits it
+    pub adapt: bool,
     pub root: PathBuf,
 }
 
@@ -520,7 +549,7 @@ fn name_ok(name: &str, first: fn(char) -> bool, rest: fn(char) -> bool) -> bool 
     chars.next().is_some_and(first) && chars.all(rest)
 }
 
-const KNOWN_TOP: [&str; 12] = ["name", "version", "minecraft", "release", "note", "legacy", "ci", "upload", "table", "smoke", "target", "announce"];
+const KNOWN_TOP: [&str; 13] = ["name", "version", "minecraft", "release", "note", "legacy", "ci", "upload", "table", "smoke", "target", "announce", "adapt"];
 const KNOWN_TARGET: [&str; 26] = [
     "id", "platform", "build", "command", "artifact", "label", "install_to", "loaders", "minimum", "maximum", "jdk",
     "jdk_min", "run_jdk", "exclude", "fingerprint_ignore", "patch", "fabric_api", "neoforge_beta", "wait_days", "requirements",
@@ -589,12 +618,28 @@ fn parse_upload(table: Option<&Table>) -> Result<Upload> {
 fn parse_table(table: Option<&Table>) -> Result<Option<ReadmeTable>> {
     let Some(table) = table else { return Ok(None) };
     let r = Reader::new(table, "table.");
-    r.unknown(&["file", "credit"])?;
+    r.unknown(&["file", "credit", "card", "badge"])?;
+    let inside = |key: &str, value: &str, example: &str| -> Result<()> {
+        if value.starts_with('/') || value.split('/').any(|p| p == "..") || value.ends_with('/') {
+            return Err(config_error!("table.{key} must be a path inside the repository, like {example}"));
+        }
+        Ok(())
+    };
     let file = r.str("file", "README.md")?;
-    if file.is_empty() || file.starts_with('/') || file.split('/').any(|p| p == "..") {
+    if file.is_empty() {
         return Err(config_error!("table.file must be a path inside the repository, like README.md"));
     }
-    Ok(Some(ReadmeTable { file, credit: r.bool("credit", true)? }))
+    inside("file", &file, "README.md")?;
+    let card = r.str("card", "")?;
+    inside("card", &card, ".github/compatibility.svg")?;
+    let badge = r.str("badge", "")?;
+    inside("badge", &badge, ".github/compatibility-badge.svg")?;
+    for (key, value) in [("card", &card), ("badge", &badge)] {
+        if !value.is_empty() && !value.ends_with(".svg") {
+            return Err(config_error!("table.{key} must end in .svg"));
+        }
+    }
+    Ok(Some(ReadmeTable { file, credit: r.bool("credit", true)?, card, badge }))
 }
 
 /// [announce.discord]: post to a Discord channel through a webhook when new releases come out.
@@ -676,6 +721,8 @@ pub fn parse(data: &Table, root: &Path) -> Result<Config> {
     let legacy = Reader::new(top.table("legacy")?.unwrap_or(&empty), "legacy.");
     let ci = Reader::new(top.table("ci")?.unwrap_or(&empty), "ci.");
     ci.unknown(&["versions", "newest"])?;
+    let adapt = Reader::new(top.table("adapt")?.unwrap_or(&empty), "adapt.");
+    adapt.unknown(&["enabled"])?;
     let mut ci_versions = Vec::new();
     for v in ci.list("versions", &[])? {
         ci_versions.push(release_version(v, "ci.versions")?);
@@ -706,6 +753,7 @@ pub fn parse(data: &Table, root: &Path) -> Result<Config> {
         table: parse_table(top.table("table")?)?,
         smoke: parse_smoke(top.table("smoke")?)?,
         discord: parse_discord(top.table("announce")?)?,
+        adapt: adapt.bool("enabled", true)?,
         root: root.to_path_buf(),
     };
     if config.version_value.is_empty() && (config.version_file.is_empty() || config.version_pattern.is_empty()) {
@@ -831,26 +879,54 @@ pub fn parse(data: &Table, root: &Path) -> Result<Config> {
         if let Some(raw) = r.table("labs")? {
             let place = format!("{where_}labs.");
             let lr = Reader::new(raw, &place);
-            lr.unknown(&["check", "api", "shims", "java", "strict"])?;
-            if target.platform != "paper" {
-                return Err(config_error!("{where_}labs works for platform = \"paper\" (Paper, Spigot and Bukkit plugins) only"));
+            lr.unknown(&["check", "api", "shims", "java", "strict", "from"])?;
+            if target.platform == "fabric" {
+                // Fabric: versions below `from` are built from its jar, then carried back one by one.
+                for key in ["check", "api", "shims", "java"] {
+                    if raw.contains_key(key) {
+                        return Err(config_error!("{place}{key} is for Paper Labs; Fabric Labs takes from = \"...\" and strict"));
+                    }
+                }
+                let from = release_version(lr.str("from", "")?, &format!("{place}from"))?;
+                if from.is_empty() {
+                    return Err(config_error!("{where_}labs needs from = \"...\": the oldest version the mod builds for; older ones are carried from its jar"));
+                }
+                if !target.per_version() {
+                    return Err(config_error!("{where_}labs on Fabric needs build = \"per-version\""));
+                }
+                if target.minimum.is_empty() || versions::key(&target.minimum) >= versions::key(&from) {
+                    return Err(config_error!("{where_}minimum must be older than labs.from ({from}); the versions in between are the ones Labs carries"));
+                }
+                if !target.supports(&from) {
+                    return Err(config_error!("{place}from ({from}) must be inside the target's minimum and maximum"));
+                }
+                if !target.fingerprint_ignore.iter().any(|p| p == crate::labs::REPORT_ENTRY) {
+                    target.fingerprint_ignore.push(crate::labs::REPORT_ENTRY.into());
+                }
+                target.labs = Some(Labs { check: vec![], api: String::new(), shims: String::new(), java: 0, strict: lr.bool("strict", false)?, from });
+            } else if target.platform != "paper" {
+                return Err(config_error!("{where_}labs works for platform = \"paper\" (Paper, Spigot and Bukkit plugins) and \"fabric\" (Fabric mods)"));
+            } else {
+                if raw.contains_key("from") {
+                    return Err(config_error!("{place}from is for Fabric Labs; Paper Labs builds once and checks against check = [...]"));
+                }
+                let mut check = Vec::new();
+                for v in lr.list("check", &[])? {
+                    check.push(release_version(v, &format!("{place}check"))?);
+                }
+                if check.is_empty() {
+                    check = [target.minimum.clone(), target.maximum.clone()].into_iter().filter(|v| !v.is_empty()).collect();
+                    check.dedup();
+                }
+                if check.is_empty() {
+                    return Err(config_error!("{where_}labs needs check = [...] or the target's minimum and maximum"));
+                }
+                let api = lr.str("api", "paper")?;
+                if api != "paper" && api != "spigot" {
+                    return Err(config_error!("{place}api must be \"paper\" or \"spigot\""));
+                }
+                target.labs = Some(Labs { check, api, shims: lr.str("shims", "")?, java: lr.uint("java", 8)?, strict: lr.bool("strict", false)?, from: String::new() });
             }
-            let mut check = Vec::new();
-            for v in lr.list("check", &[])? {
-                check.push(release_version(v, &format!("{place}check"))?);
-            }
-            if check.is_empty() {
-                check = [target.minimum.clone(), target.maximum.clone()].into_iter().filter(|v| !v.is_empty()).collect();
-                check.dedup();
-            }
-            if check.is_empty() {
-                return Err(config_error!("{where_}labs needs check = [...] or the target's minimum and maximum"));
-            }
-            let api = lr.str("api", "paper")?;
-            if api != "paper" && api != "spigot" {
-                return Err(config_error!("{place}api must be \"paper\" or \"spigot\""));
-            }
-            target.labs = Some(Labs { check, api, shims: lr.str("shims", "")?, java: lr.uint("java", 8)?, strict: lr.bool("strict", false)? });
         }
         for p in &target.preprocess {
             if p.is_empty() || Path::new(p).is_absolute() || p.split(['/', '\\']).any(|part| part == "..") {

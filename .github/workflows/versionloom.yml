@@ -4,7 +4,7 @@
 #
 #   jobs:
 #     release:
-#       uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v2
+#       uses: TheETR/VersionLoom/.github/workflows/versionloom.yml@v3
 #       secrets: inherit
 #
 # Your workflow keeps its own triggers (a daily schedule, pushes, a manual run); `versionloom init`
@@ -50,7 +50,7 @@ on:
       versionloom-ref:
         description: 'Which VersionLoom: this must match the @ref you call this workflow with'
         type: string
-        default: 'v2'
+        default: 'v3'
     secrets:
       MODRINTH_TOKEN:
         required: false

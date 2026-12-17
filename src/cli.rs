@@ -32,7 +32,9 @@ Usage: versionloom <command> [options]
   table      update the compatibility table in the README ([table] in versionloom.toml)
   legacy     mark releases made before VersionLoom with \"[Legacy]\" (dry run unless --apply)
   stores     check the Modrinth, CurseForge and Hangar tokens (reads only, sends nothing)
-  labs       carry a Paper or Spigot plugin jar back to older Minecraft versions (Labs)
+  labs       carry a Paper plugin or Fabric mod jar back to older Minecraft versions (Labs)
+  breaks     API break warnings: what in a Paper plugin or Fabric mod jar is missing on another
+             Minecraft version (exit 1 when something is)
   preprocess apply //#if MC >= 1.20.5 lines for one Minecraft version (checks them, or writes copies)
   modrinth   print what each current release would send to Modrinth
   validate   read versionloom.toml and report problems
@@ -61,6 +63,10 @@ Options (where they apply):
             --shims DIR (your own shims, Java sources)   --java 8   --out FILE (default: FILE-labs.jar)
             --report FILE (default: the out file with .md)   --strict (exit 1 when something is not resolved)
             --api-jars LABEL=JAR:JAR;LABEL=JAR (use these jars instead of downloading the APIs)
+            --platform fabric --minecraft 1.20.1 (carry a Fabric mod to that version)   --fabric-api VERSION
+            --java 17 (default: the Java that version runs)   --out FILE (default: FILE-1.20.1.jar)
+  breaks:   --jar FILE   --minecraft 1.21.5   --platform paper|fabric (default paper)
+            --java 21 (default: the Java that version runs)   --fabric-api VERSION   --report FILE
   preprocess: --minecraft 1.20.4   --target ID (default: the one target with preprocess) | --paths A,B
             --platform fabric   --java 21   --out DIR (write processed copies; without it, only check)
   workflow: --uses OWNER/REPO@REF   --out FILE|-
@@ -286,8 +292,7 @@ fn check(args: &Args) -> Result<i32> {
         }
     }
     let table_behind = match table_change(&config, &mut gh, &raw, &version) {
-        Ok(Some((_, _, old, new))) => old != new,
-        Ok(None) => false,
+        Ok(files) => files.iter().any(|f| f.old != f.new),
         Err(e) => {
             summary(&format!("- Compatibility table: {e}"));
             false
@@ -614,8 +619,18 @@ fn upload(args: &Args) -> Result<i32> {
 }
 
 /// The README table as it should be now, and the file around it: (path, sha, old text, new text).
-fn table_change(config: &Config, gh: &mut dyn Repo, raw: &[Value], version: &str) -> Result<Option<(String, String, String, String)>> {
-    let Some(setting) = &config.table else { return Ok(None) };
+/// One file the [table] keeps: its path, the sha GitHub has (empty when it is new), and the old and
+/// new content.
+struct TableFile {
+    path: String,
+    sha: String,
+    old: Vec<u8>,
+    new: Vec<u8>,
+}
+
+/// The README with its table, and the loom card and badge when [table] asks for them.
+fn table_change(config: &Config, gh: &mut dyn Repo, raw: &[Value], version: &str) -> Result<Vec<TableFile>> {
+    let Some(setting) = &config.table else { return Ok(vec![]) };
     let infos = infos(raw);
     let table = crate::table::render(config, &infos, gh.repository(), version, setting.credit);
     let (sha, content) = gh.file(&setting.file)?.ok_or_else(|| fail!("{} is not in the repository", setting.file))?;
@@ -628,7 +643,16 @@ fn table_change(config: &Config, gh: &mut dyn Repo, raw: &[Value], version: &str
             crate::table::END
         )
     })?;
-    Ok(Some((setting.file.clone(), sha, old, new)))
+    let mut files = vec![TableFile { path: setting.file.clone(), sha, old: old.into_bytes(), new: new.into_bytes() }];
+    let matrix = crate::compat::Matrix::new(config, &infos, version);
+    for (path, svg) in [(&setting.card, crate::compat::card(&matrix)), (&setting.badge, crate::compat::badge(&matrix))] {
+        if path.is_empty() {
+            continue;
+        }
+        let (sha, old) = gh.file(path)?.unwrap_or_default();
+        files.push(TableFile { path: path.clone(), sha, old, new: svg.into_bytes() });
+    }
+    Ok(files)
 }
 
 fn table(args: &Args) -> Result<i32> {
@@ -640,19 +664,24 @@ fn table(args: &Args) -> Result<i32> {
     }
     let mut gh = args.github()?;
     let raw = gh.releases(false)?;
-    let Some((file, sha, old, new)) = table_change(&config, &mut gh, &raw, &version)? else { return Ok(0) };
+    let files = table_change(&config, &mut gh, &raw, &version)?;
     if args.flag("dry-run") {
         let infos = infos(&raw);
         println!("{}", crate::table::render(&config, &infos, &gh.repository, &version, config.table.as_ref().is_some_and(|t| t.credit)));
-        summary(&format!("{file}: {}", if old == new { "already up to date" } else { "would be updated (dry run)" }));
+        for f in &files {
+            summary(&format!("{}: {}", f.path, if f.old == f.new { "already up to date" } else { "would be updated (dry run)" }));
+        }
         return Ok(0);
     }
-    if old == new {
-        summary(&format!("{file}: the compatibility table is already up to date"));
-        return Ok(0);
+    for f in files {
+        if f.old == f.new {
+            summary(&format!("{}: already up to date", f.path));
+            continue;
+        }
+        let what = if f.path.ends_with(".svg") { "Update the Minecraft compatibility card" } else { "Update the Minecraft compatibility table" };
+        gh.put_file(&f.path, &f.new, &f.sha, what)?;
+        summary(&format!("{}: updated", f.path));
     }
-    gh.put_file(&file, new.as_bytes(), &sha, "Update the Minecraft compatibility table")?;
-    summary(&format!("{file}: compatibility table updated"));
     Ok(0)
 }
 
@@ -831,6 +860,7 @@ pub fn main(argv: Vec<String>) -> i32 {
         "init" => init,
         "stores" => stores,
         "labs" => labs,
+        "breaks" => breaks,
         "preprocess" => preprocess,
         other => {
             eprintln!("versionloom: unknown command {other}\n\n{HELP}");
@@ -891,6 +921,9 @@ fn labs(args: &Args) -> Result<i32> {
     let jar_path = PathBuf::from(args.get("jar").ok_or_else(|| fail!("labs needs --jar FILE"))?);
     let jar = std::fs::read(&jar_path).map_err(|e| fail!("{}: {e}", jar_path.display()))?;
     let jar_name = jar_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if args.or("platform", "paper") == "fabric" {
+        return labs_fabric(args, &jar_path, &jar, &jar_name);
+    }
     let mut local_api = Vec::new();
     if let Some(spec) = args.get("api-jars") {
         for part in spec.split(';').filter(|p| !p.is_empty()) {
@@ -913,4 +946,78 @@ fn labs(args: &Args) -> Result<i32> {
     summary(&format!("Labs: {} → {}: {}", jar_name, out.display(), report.summary()));
     summary(&format!("Report: {}", report_path.display()));
     Ok(if args.flag("strict") && !report.clean() { 1 } else { 0 })
+}
+
+/// Fabric Labs on one jar: carry a mod built for a newer version to --minecraft.
+fn labs_fabric(args: &Args, jar_path: &Path, jar: &[u8], jar_name: &str) -> Result<i32> {
+    let minecraft = args.get("minecraft").ok_or_else(|| fail!("labs --platform fabric needs --minecraft with the older version, like --minecraft 1.20.1"))?;
+    let java: u32 = match args.get("java") {
+        Some(j) => j.parse().map_err(|_| fail!("--java must be a number"))?,
+        None => {
+            let mut catalog = LiveCatalog::new();
+            let url = catalog.minecraft()?.into_iter().find(|r| r.version == minecraft).map(|r| r.details_url).ok_or_else(|| fail!("Minecraft {minecraft} is not a release Mojang lists; pass --java"))?;
+            catalog.java(&url)?
+        }
+    };
+    let settings = crate::labs_fabric::Settings { minecraft: minecraft.to_string(), fabric_api: args.get("fabric-api").map(String::from), java };
+    let (out_jar, report) = crate::labs_fabric::run(jar, jar_name, &settings, &|k| std::env::var(k).ok(), &|line| log(line))?;
+    let default_out = jar_path.with_file_name(format!("{}-{minecraft}.jar", jar_name.trim_end_matches(".jar")));
+    let out = args.get("out").map(PathBuf::from).unwrap_or(default_out);
+    std::fs::write(&out, out_jar)?;
+    let report_path = args.get("report").map(PathBuf::from).unwrap_or_else(|| out.with_extension("md"));
+    std::fs::write(&report_path, report.markdown())?;
+    summary(&format!("Labs: {jar_name} → {} (Minecraft {minecraft}, Java {java}): {}", out.display(), report.summary()));
+    summary(&format!("Report: {}", report_path.display()));
+    Ok(if args.flag("strict") && !report.clean() { 1 } else { 0 })
+}
+
+/// API break warnings for one jar: everything in it that another Minecraft version does not have.
+fn breaks(args: &Args) -> Result<i32> {
+    let jar_path = PathBuf::from(args.get("jar").ok_or_else(|| fail!("breaks needs --jar FILE"))?);
+    let jar = std::fs::read(&jar_path).map_err(|e| fail!("{}: {e}", jar_path.display()))?;
+    let jar_name = jar_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let minecraft = args.get("minecraft").ok_or_else(|| fail!("breaks needs --minecraft with the version to check against, like --minecraft 1.21.5"))?;
+    let platform = args.or("platform", "paper");
+    if !crate::adapt::PLATFORMS.contains(&platform.as_str()) {
+        return Err(fail!("breaks checks platform paper or fabric, not {platform}"));
+    }
+    let java: u32 = match args.get("java") {
+        Some(j) => j.parse().map_err(|_| fail!("--java must be a number"))?,
+        None => {
+            let mut catalog = LiveCatalog::new();
+            let url = catalog.minecraft().ok().and_then(|list| list.into_iter().find(|r| r.version == minecraft).map(|r| r.details_url));
+            url.and_then(|u| catalog.java(&u).ok()).unwrap_or_else(|| crate::adapt::java_guess(minecraft))
+        }
+    };
+    use crate::adapt::Checker;
+    let (_, report) = crate::adapt::Live.check(&platform, &jar, &jar_name, minecraft, java, args.get("fabric-api"), &mut |line| log(line))?;
+    if let Some(path) = args.get("report") {
+        std::fs::write(path, report.markdown())?;
+    }
+    for note in &report.notes {
+        summary(&format!("Note: {note}"));
+    }
+    let missing = crate::adapt::breaks(&report);
+    if crate::adapt::fits(&report) {
+        summary(&format!("{jar_name} on Minecraft {minecraft} (Java {java}): everything it uses is there."));
+        return Ok(0);
+    }
+    if missing.is_empty() {
+        summary(&format!("{jar_name} on Minecraft {minecraft}: its classes need a newer Java than {java}."));
+    } else {
+        let (thing, is) = if missing.len() == 1 { ("thing", "is") } else { ("things", "are") };
+        summary(&format!("{jar_name} on Minecraft {minecraft} (Java {java}): {} {thing} it uses {is} missing or off there.", missing.len()));
+        for e in missing.iter().take(30) {
+            let how = match e.outcome {
+                crate::labs::Outcome::TurnedOff => "would not run",
+                crate::labs::Outcome::ByName => "enum constant missing",
+                _ => "missing",
+            };
+            summary(&format!("- `{}` in {} ({how})", e.what, e.location));
+        }
+        if missing.len() > 30 {
+            summary(&format!("- and {} more (--report FILE lists them all)", missing.len() - 30));
+        }
+    }
+    Ok(1)
 }

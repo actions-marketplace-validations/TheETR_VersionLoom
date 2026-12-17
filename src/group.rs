@@ -160,6 +160,19 @@ pub fn build_groups(
                 list.push(v.clone());
                 prev.info.minecraft_versions = versions::sort(list);
                 for t in &ids {
+                    // The release lists every version its jar loaded on in a server test.
+                    let more = crate::model::tested(&states[t].values);
+                    if !more.is_empty() {
+                        if let Some(state) = prev.info.targets.get_mut(t) {
+                            crate::model::add_tested(&mut state.values, &more);
+                        }
+                    }
+                    let more = crate::model::adapted(&states[t].values);
+                    if !more.is_empty() {
+                        if let Some(state) = prev.info.targets.get_mut(t) {
+                            crate::model::add_adapted(&mut state.values, &more);
+                        }
+                    }
                     if states[t].status != "built" || prev.is_new || prev.fresh.contains_key(t) {
                         continue; // the jar from this run already goes in; only its metadata needs the new list
                     }
@@ -230,7 +243,12 @@ pub fn build_groups(
                         ka.cmp(&kb)
                     })
                     .unwrap();
-                new_states.insert(t.clone(), new_state(config, t, Some(first)));
+                let mut state = new_state(config, t, Some(first));
+                for r in rs {
+                    crate::model::add_tested(&mut state.values, &crate::model::tested(&r.values));
+                    crate::model::add_adapted(&mut state.values, &crate::model::adapted(&r.values));
+                }
+                new_states.insert(t.clone(), state);
                 if let Some(jar) = &first.jar {
                     fresh.insert(t.clone(), jar.clone());
                 }
